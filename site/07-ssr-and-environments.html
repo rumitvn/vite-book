@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 7 — SSR, the Module Runner &amp;amp; the Environment API · Vite Internals Handbook · RumitX</title>
+<meta name="description" content="A from-the-source handbook on Vite internals — the native-ESM dev server, the transform pipeline and module graph, HMR, dependency pre-bundling, the Rolldown production build, and the Environment API.">
+<link rel="icon" type="image/svg+xml" href="assets/brand/logo_x.svg">
+<meta name="author" content="RumitX">
+<meta name="theme-color" content="#0B1E2D">
+<link rel="stylesheet" href="assets/styles.css">
+<link rel="stylesheet" href="assets/code.css">
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<header class="header">
+  <button class="icon-btn" id="menu-btn" aria-label="Open navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+  <a class="brand" href="index.html"><span class="mark"><span>X</span></span> Vite Internals Handbook</a>
+  <span class="spacer"></span>
+  <span class="meta-pill">pinned&nbsp;v8.0.16</span>
+  <button class="icon-btn" id="theme-btn" aria-label="Toggle theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+</header>
+<div class="backdrop"></div>
+<div class="shell">
+  <aside class="rail"><nav>
+<a class="brand-mini" href="index.html"><img src="assets/brand/logo_x.svg" alt="" width="22" height="22"><span class="bm-name">RumitX</span><span class="bm-pub">Vite Internals Handbook</span></a>
+<h4>Chapters</h4>
+<a class="" href="00-environment-and-esm-refresher.html"><span class="num">00</span><span>Environment &amp; TS / ESM / Native-Module Refresher</span></a>
+<a class="" href="01-mental-model-and-repo-map.html"><span class="num">01</span><span>Mental Model &amp; Repo Map</span></a>
+<a class="" href="02-config-and-the-plugin-container.html"><span class="num">02</span><span>Config Resolution &amp; the Plugin Container</span></a>
+<a class="" href="03-the-dev-server-and-module-graph.html"><span class="num">03</span><span>The Dev Server, Module Graph &amp; Transform Pipeline</span><span class="flag">★</span></a>
+<a class="" href="04-hmr.html"><span class="num">04</span><span>HMR: Boundary Propagation &amp; import.meta.hot</span></a>
+<a class="" href="05-dependency-pre-bundling.html"><span class="num">05</span><span>Dependency Pre-Bundling (the Optimizer)</span></a>
+<a class="" href="06-production-build-rolldown.html"><span class="num">06</span><span>The Production Build (Rolldown)</span></a>
+<a class="active" href="07-ssr-and-environments.html"><span class="num">07</span><span>SSR, the Module Runner &amp; the Environment API</span></a>
+<a class="" href="08-capstone-plugin-and-staying-current.html"><span class="num">08</span><span>Capstone: Write a Plugin &amp; Stay Current</span></a>
+<h4>Reference</h4>
+<a class="" href="glossary.html"><span class="num">§</span><span>Glossary &amp; Index</span></a>
+<a href="https://github.com/rumitvn/vite-book" target="_blank" rel="noopener"><span class="num">↗</span><span>GitHub repo</span></a>
+</nav></aside>
+  <main class="content"><article class="article">
+    <div class="crumbs"><a href="index.html">Handbook</a> / Chapter 07</div>
+    <h1 id="chapter-7-ssr-the-module-runner-the-environment-api">Chapter 7 — SSR, the Module Runner &amp; the Environment API</h1>
+<div class="callout goal">
+<p><strong>Goal:</strong> Understand how the same module pipeline runs your code <em>on the server</em>, and the v8
+generalization that makes it first-class. We read <code>ssrTransform</code> (the form modules take to run outside a
+browser), the <strong>module runner</strong> that executes them, and the <strong>Environment API</strong> — the reframing of
+"client vs SSR" into named, self-contained environments, each with its own module graph, plugin
+container, and optimizer. Grounded in <code>vitejs/vite</code> at <strong><code>v8.0.16</code></strong> (<code>f94df87</code>).</p>
+</div>
+<hr />
+<h2 id="71-why-it-matters">7.1 Why it matters</h2>
+<p>Server-side rendering looks like a totally different feature — but in Vite it's <em>the same dev pipeline
+pointed at a different runtime</em>. Your <code>App.tsx</code> still goes through <code>resolveId → load → transform</code>; it just
+gets a final transform that makes it runnable in Node instead of a browser, and it's executed by a runner
+instead of fetched by <code>&lt;script&gt;</code>. Seeing SSR as "the dev server, minus the browser" is the unlock — and it's
+exactly the mental model the Environment API codifies, by saying: there is no privileged "client"; there are
+just <em>environments</em>, and client and server are two of them.</p>
+<p>This is the most forward-looking chapter. The Environment API (new in the v6→v8 line) is how Vite expects to
+serve React Server Components, edge runtimes, and Cloudflare Workers — each as its own environment with its
+own graph. It's also the cleanest expression of the web→native generalization you've lived through.</p>
+<hr />
+<h2 id="72-the-problem-code-that-runs-without-a-browser">7.2 The problem: code that runs without a browser</h2>
+<p>In the browser, a transformed module is ESM the runtime fetches and evaluates. On the server you want to
+<em>import</em> your modules into a Node process, render to HTML, and — crucially — pick up code changes without
+restarting the process. Two needs follow:</p>
+<ol>
+<li><strong>A runnable form.</strong> The module's imports must be intercepted so the runner can resolve them against
+   Vite's graph (and apply HMR), rather than letting Node's own loader handle them.</li>
+<li><strong>An executor with a cache.</strong> Something that takes that form, evaluates it in a server context, caches
+   the module instances, and re-evaluates on change.</li>
+</ol>
+<p>Vite calls these <code>ssrTransform</code> and the <strong>module runner</strong>.</p>
+<hr />
+<h2 id="73-ssrtransform-the-runnable-form">7.3 <code>ssrTransform</code>: the runnable form</h2>
+<p>When an environment's <code>config.dev.moduleRunnerTransform</code> is set, <code>loadAndTransform</code> routes its output
+through <code>ssrTransform</code> (you saw this branch in the flagship — <code>transformRequest.ts:424</code>). The function
+itself is <code>ssrTransform</code> (<code>packages/vite/src/node/ssr/ssrTransform.ts:33</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">ssrTransform</span><span class="p">(</span>
+<span class="w">  </span><span class="nx">code</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">inMap</span><span class="o">:</span><span class="w"> </span><span class="kt">SourceMap</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">mappings</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;&#39;</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">url</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">originalCode</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="p">,</span>
+<span class="w">  </span><span class="c1">// …</span>
+<span class="p">)</span>
+</code></pre></div></figure>
+
+<p>It rewrites ESM <code>import</code>/<code>export</code> syntax into calls against an injected runtime — roughly, <code>import { x }
+from 'y'</code> becomes a <code>__vite_ssr_import__('y')</code> call, and exports become assignments to
+<code>__vite_ssr_exports__</code>. The result is code that <em>doesn't</em> rely on the host's native ESM loader: every import
+is a function call the runner controls. That control is what lets the runner resolve through Vite's plugin
+pipeline and invalidate modules for HMR.</p>
+<div class="callout note"><span class="ic">🧠</span>
+<p> <strong>Mental model:</strong> <code>import-analysis</code> (§3.5) rewrites imports into <em>URLs</em> for the browser to fetch;
+<code>ssrTransform</code> rewrites imports into <em>function calls</em> for the runner to resolve. Same goal — "intercept
+the imports" — two targets. The browser is a fetch-driven runner; the module runner is a call-driven one.</p>
+</div>
+<hr />
+<h2 id="74-the-module-runner-executing-on-the-server">7.4 The module runner: executing on the server</h2>
+<p>The runner is created by <code>createServerModuleRunner</code>
+(<code>packages/vite/src/node/ssr/runtime/serverModuleRunner.ts:143</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">createServerModuleRunner</span><span class="p">(</span>
+<span class="w">  </span><span class="nx">environment</span><span class="o">:</span><span class="w"> </span><span class="kt">DevEnvironment</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">options</span><span class="o">:</span><span class="w"> </span><span class="kt">ServerModuleRunnerOptions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{},</span>
+<span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="nx">ModuleRunner</span>
+</code></pre></div></figure>
+
+<p>Hand it an entry, and it asks the environment's <code>transformRequest</code> for the transformed (ssr-form) code,
+evaluates it in a controlled scope where <code>__vite_ssr_import__</code> resolves each dependency back through the
+runner (recursively transforming and caching them), and returns the module's exports. Because it owns the
+module cache, an HMR invalidation (Ch 4) simply drops a module from that cache, so the next access
+re-evaluates the fresh version — server-side hot reload without a process restart.</p>
+<div class="callout tip"><span class="ic">💡</span>
+<p> <strong>Tip:</strong> the older <code>ssrLoadModule</code> API you may have seen in tutorials is being re-expressed on top of
+this runner — the comment on the module node fields (<code>moduleGraph.ts:38</code>) literally says the legacy
+<code>ssrModule</code>/<code>ssrError</code> fields "are no longer needed… once <code>ssrLoadModule</code> is re-implemented on top of the
+new APIs, we can delete these." You're reading the codebase mid-migration; the module runner is the
+future, <code>ssrLoadModule</code> the past.</p>
+</div>
+<hr />
+<h2 id="75-the-environment-api-there-is-no-client-only-environments">7.5 The Environment API: there is no "client," only environments</h2>
+<p>Here's the v8 reframing. Everything in Chapters 3–5 — the module graph, the plugin container, the deps
+optimizer, the HMR channel — was attached not to "the server" but to a <strong><code>DevEnvironment</code></strong>
+(<code>packages/vite/src/node/server/environment.ts:54</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="kd">class</span><span class="w"> </span><span class="nx">DevEnvironment</span><span class="w"> </span><span class="k">extends</span><span class="w"> </span><span class="nx">BaseEnvironment</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kr">module</span><span class="nx">Graph</span><span class="o">:</span><span class="w"> </span><span class="nx">EnvironmentModuleGraph</span><span class="w">        </span><span class="c1">// its own graph</span>
+<span class="w">  </span><span class="nx">depsOptimizer?</span><span class="o">:</span><span class="w"> </span><span class="kt">DepsOptimizer</span><span class="w">              </span><span class="c1">// its own optimizer</span>
+<span class="w">  </span><span class="nx">get</span><span class="w"> </span><span class="nx">pluginContainer</span><span class="p">()</span><span class="o">:</span><span class="w"> </span><span class="nx">EnvironmentPluginContainer</span><span class="o">&lt;</span><span class="nx">DevEnvironment</span><span class="o">&gt;</span><span class="w">  </span><span class="c1">// its own container</span>
+<span class="w">  </span><span class="nx">hot</span><span class="o">:</span><span class="w"> </span><span class="kt">NormalizedHotChannel</span><span class="w">                  </span><span class="c1">// its own HMR channel</span>
+<span class="w">  </span><span class="nx">_pendingRequests</span><span class="o">:</span><span class="w"> </span><span class="kt">Map</span><span class="o">&lt;</span><span class="err">…</span><span class="o">&gt;</span><span class="w">                    </span><span class="c1">// its own in-flight dedupe</span>
+<span class="p">}</span>
+</code></pre></div></figure>
+
+<p>That's why the flagship's <code>transformRequest(environment, url)</code> took an <em>environment</em> as its first argument
+(§3.2): every piece of dev machinery is per-environment. The dev server holds a map of them
+(<code>server.environments</code>), seeded with <code>client</code> and <code>ssr</code>, but you can define more in
+<code>config.environments</code>. Each is a fully independent dev-server-for-one-target: its own module graph, its own
+pre-bundled deps, its own plugin pipeline (plugins opt in/out per environment via <code>applyToEnvironment</code> —
+recall <code>import-analysis</code> does exactly this at <code>importAnalysis.ts:260</code>).</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">text</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code>        ┌──────────────── ViteDevServer ────────────────┐
+        │  environments: {                                │
+        │    client: DevEnvironment ── moduleGraph        │
+        │              ├── pluginContainer (browser-aimed)│
+        │              ├── depsOptimizer                  │
+        │              └── hot (WebSocket → browser)      │
+        │    ssr:    DevEnvironment ── moduleGraph        │
+        │              ├── pluginContainer (server-aimed) │
+        │              ├── depsOptimizer                  │
+        │              └── hot (channel → module runner)  │
+        │    (edge? rsc? workerd? — add your own)         │
+        │  }                                              │
+        └─────────────────────────────────────────────────┘
+   transformRequest(env, url) runs against ONE of these. Same code, many worlds.
+</code></pre></div></figure>
+
+<p>The shared base is <code>BaseEnvironment</code> (<code>packages/vite/src/node/baseEnvironment.ts:104</code>), which holds the
+config and resolved plugins common to dev and build — so the <em>build</em> (Ch 6) is environment-aware too, which
+is why <code>vite build</code> can emit a client bundle and an SSR bundle from one command.</p>
+<div class="callout note"><span class="ic">🧠</span>
+<p> <strong>Mental model:</strong> the Environment API is "the dev server, but parameterized over the runtime." The old
+world had one privileged client pipeline and SSR bolted on the side. The new world says every target is
+just a <code>DevEnvironment</code> with its own graph and container, and <code>transformRequest</code> is a pure function of
+<code>(environment, url)</code>. This is the same generalization you made going web→native: stop treating one host as
+the default and the rest as exceptions; make the host a parameter.</p>
+</div>
+<hr />
+<h2 id="76-lab-7-see-two-environments">7.6 Lab 7 — see two environments</h2>
+<p>You can observe the per-environment split without writing an SSR app. Enable debug and look at the optimizer
+and graph being maintained separately for client and ssr. With a Vite SSR example (or
+<code>pnpm create vite</code> + an SSR template), or by adding <code>environments</code> to <code>labs/vite-hello</code>:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">bash</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>labs/vite-hello
+<span class="nv">DEBUG</span><span class="o">=</span>vite:deps<span class="w"> </span>pnpm<span class="w"> </span>dev
+<span class="c1"># observe that the optimizer logs an environment name (client) for its work;</span>
+<span class="c1"># in an SSR setup you&#39;ll see a second environment (ssr) with its own deps dir:</span>
+ls<span class="w"> </span>node_modules/.vite<span class="w">          </span><span class="c1"># deps_&lt;environment&gt; directories appear per environment</span>
+</code></pre></div></figure>
+
+<div class="callout lab"><span class="ic">🧪</span>
+<p> <strong>Record in <code>labs/lab7-environments.md</code>:</strong> the environment name(s) in the <code>vite:deps</code> output and any
+per-environment directories under <code>node_modules/.vite/</code>. Expected: at least a client environment with its
+own optimized-deps cache; in an SSR project, a distinct ssr environment alongside it — two module graphs,
+two optimizer caches, one server. That's §7.5's diagram on disk.</p>
+</div>
+<hr />
+<h2 id="77-checkpoint">7.7 Checkpoint</h2>
+<ol>
+<li>In one sentence, how is SSR "the same dev pipeline" as the browser path? Where does it diverge?</li>
+<li>Contrast what <code>import-analysis</code> and <code>ssrTransform</code> each do to an <code>import</code>. Why the different targets?</li>
+<li>What does the module runner own that lets it hot-reload server code without a process restart?</li>
+<li>Name four pieces of dev machinery that hang off a <code>DevEnvironment</code> rather than off "the server."</li>
+<li>Why did the flagship's <code>transformRequest</code> take an <code>environment</code> as its first parameter? What does that
+   tell you about Vite's architecture?</li>
+</ol>
+<div class="callout note">
+<p>If #2 is shaky, re-read §7.3 alongside §3.5 — the two rewrites are the same idea aimed at two runtimes. If</p>
+<h1 id="45-are-shaky-re-read-75-the-environment-api-is-the-lens-that-makes-the-whole-books-machinery">4/#5 are shaky, re-read §7.5; the Environment API is the lens that makes the whole book's machinery</h1>
+<p>"obviously" per-target in retrospect.</p>
+</div>
+<hr />
+<h2 class="connect" id="connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</h2>
+<p>The Environment API is the most direct echo of your own work in this whole book. Going from Next.js to Tauri
+in <strong>temlet</strong>, you stopped treating "the Node server" as the privileged runtime and started treating the
+<em>host</em> — browser, webview, native shell — as a parameter. That's precisely the move Vite made: <code>client</code> and
+<code>ssr</code> are no longer special, they're two <code>DevEnvironment</code>s, and you can add a third for an edge runtime or a
+native bridge. For <strong>mang</strong>, this is the architecture you'd reach for if micro-apps ever need to run in
+different contexts — a main-thread environment, a worker environment, a server-rendered environment — each
+with its own module graph and optimizer cache, all from one dev server. And the module runner is the
+server-side analogue of mang's app loader: a thing that takes transformed code, executes it in a controlled
+scope, caches the instance, and swaps it on change. You've built that pattern by hand; here it is in the
+source, generalized.</p>
+<p><strong>Next:</strong> <a href="08-capstone-plugin-and-staying-current.html">Chapter 8 — Capstone: Write a Plugin &amp; Stay Current →</a></p>
+    <nav class="pager"><a class="prev" href="06-production-build-rolldown.html"><span class="lbl">← Previous</span><span class="ttl">The Production Build (Rolldown)</span></a><a class="next" href="08-capstone-plugin-and-staying-current.html"><span class="lbl">Next →</span><span class="ttl">Capstone: Write a Plugin &amp; Stay Current</span></a></nav>
+  </article></main>
+  <aside class="toc"><nav><h4>On this page</h4>
+<a class="lvl-2" href="#71-why-it-matters">7.1 Why it matters</a>
+<a class="lvl-2" href="#72-the-problem-code-that-runs-without-a-browser">7.2 The problem: code that runs without a browser</a>
+<a class="lvl-2" href="#73-ssrtransform-the-runnable-form">7.3 ssrTransform: the runnable form</a>
+<a class="lvl-2" href="#74-the-module-runner-executing-on-the-server">7.4 The module runner: executing on the server</a>
+<a class="lvl-2" href="#75-the-environment-api-there-is-no-client-only-environments">7.5 The Environment API: there is no &quot;client,&quot; only environments</a>
+<a class="lvl-2" href="#76-lab-7-see-two-environments">7.6 Lab 7 — see two environments</a>
+<a class="lvl-2" href="#77-checkpoint">7.7 Checkpoint</a>
+<a class="lvl-2" href="#connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</a>
+</nav></aside>
+</div>
+<footer class="site-foot">
+  <a class="foot-brand" href="https://rumitx.com" target="_blank" rel="noopener"><span class="foot-x">X</span> RumitX</a>
+  Vite Internals Handbook · grounded in <a href="https://github.com/vitejs/vite/tree/v8.0.16" target="_blank" rel="noopener">vitejs/vite</a>
+  @ <code>v8.0.16</code><br>
+  A <a href="https://rumitx.com" target="_blank" rel="noopener">RumitX</a> publication · Edge AI, human-centric design
+</footer>
+<script src="assets/app.js"></script>
+</body>
+</html>

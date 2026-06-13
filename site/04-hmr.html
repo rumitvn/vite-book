@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 4 — HMR: Boundary Propagation &amp;amp; import.meta.hot · Vite Internals Handbook · RumitX</title>
+<meta name="description" content="A from-the-source handbook on Vite internals — the native-ESM dev server, the transform pipeline and module graph, HMR, dependency pre-bundling, the Rolldown production build, and the Environment API.">
+<link rel="icon" type="image/svg+xml" href="assets/brand/logo_x.svg">
+<meta name="author" content="RumitX">
+<meta name="theme-color" content="#0B1E2D">
+<link rel="stylesheet" href="assets/styles.css">
+<link rel="stylesheet" href="assets/code.css">
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<header class="header">
+  <button class="icon-btn" id="menu-btn" aria-label="Open navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+  <a class="brand" href="index.html"><span class="mark"><span>X</span></span> Vite Internals Handbook</a>
+  <span class="spacer"></span>
+  <span class="meta-pill">pinned&nbsp;v8.0.16</span>
+  <button class="icon-btn" id="theme-btn" aria-label="Toggle theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+</header>
+<div class="backdrop"></div>
+<div class="shell">
+  <aside class="rail"><nav>
+<a class="brand-mini" href="index.html"><img src="assets/brand/logo_x.svg" alt="" width="22" height="22"><span class="bm-name">RumitX</span><span class="bm-pub">Vite Internals Handbook</span></a>
+<h4>Chapters</h4>
+<a class="" href="00-environment-and-esm-refresher.html"><span class="num">00</span><span>Environment &amp; TS / ESM / Native-Module Refresher</span></a>
+<a class="" href="01-mental-model-and-repo-map.html"><span class="num">01</span><span>Mental Model &amp; Repo Map</span></a>
+<a class="" href="02-config-and-the-plugin-container.html"><span class="num">02</span><span>Config Resolution &amp; the Plugin Container</span></a>
+<a class="" href="03-the-dev-server-and-module-graph.html"><span class="num">03</span><span>The Dev Server, Module Graph &amp; Transform Pipeline</span><span class="flag">★</span></a>
+<a class="active" href="04-hmr.html"><span class="num">04</span><span>HMR: Boundary Propagation &amp; import.meta.hot</span></a>
+<a class="" href="05-dependency-pre-bundling.html"><span class="num">05</span><span>Dependency Pre-Bundling (the Optimizer)</span></a>
+<a class="" href="06-production-build-rolldown.html"><span class="num">06</span><span>The Production Build (Rolldown)</span></a>
+<a class="" href="07-ssr-and-environments.html"><span class="num">07</span><span>SSR, the Module Runner &amp; the Environment API</span></a>
+<a class="" href="08-capstone-plugin-and-staying-current.html"><span class="num">08</span><span>Capstone: Write a Plugin &amp; Stay Current</span></a>
+<h4>Reference</h4>
+<a class="" href="glossary.html"><span class="num">§</span><span>Glossary &amp; Index</span></a>
+<a href="https://github.com/rumitvn/vite-book" target="_blank" rel="noopener"><span class="num">↗</span><span>GitHub repo</span></a>
+</nav></aside>
+  <main class="content"><article class="article">
+    <div class="crumbs"><a href="index.html">Handbook</a> / Chapter 04</div>
+    <h1 id="chapter-4-hmr-boundary-propagation-importmetahot">Chapter 4 — HMR: Boundary Propagation &amp; <code>import.meta.hot</code></h1>
+<div class="callout goal">
+<p><strong>Goal:</strong> Understand how a saved file becomes a hot update instead of a full reload. We trace the path
+from the file watcher through <code>handleHMRUpdate</code> → <code>updateModules</code> → <code>propagateUpdate</code> (the importer-walk
+that finds an <em>accepting boundary</em>), the WebSocket channel that carries the update, and the client-side
+<code>import.meta.hot</code> API that applies it. Grounded in <code>vitejs/vite</code> at <strong><code>v8.0.16</code></strong> (<code>f94df87</code>).</p>
+</div>
+<hr />
+<h2 id="41-why-it-matters">4.1 Why it matters</h2>
+<p>HMR is the feature you feel most and understand least. You save a file; the component updates with its
+state intact; you didn't lose your scroll position or your half-filled form. When it works it's invisible;
+when it fails (a full reload, a stale module) you have no idea why. The mechanism is a precise graph walk
+over the module graph from Chapter 3, and once you can read it, "why did that edit reload the whole page?"
+becomes a question with a <em>findable answer</em> rather than a shrug.</p>
+<p>The whole thing rests on one idea: <strong>an update propagates up the importer chain until it hits a module that
+said "I can handle changes to my dependencies." That module is the boundary. If the walk reaches a module
+with no importers and no acceptance, there's no boundary — and Vite falls back to a full reload.</strong></p>
+<hr />
+<h2 id="42-the-trigger-a-file-changed">4.2 The trigger: a file changed</h2>
+<p>Vite watches your source files (chokidar). When one changes, the watcher calls <code>handleHMRUpdate</code>
+(<code>packages/vite/src/node/server/hmr.ts:380</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">handleHMRUpdate</span><span class="p">(</span>
+<span class="w">  </span><span class="kr">type</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;create&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;delete&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;update&#39;</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">file</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">server</span><span class="o">:</span><span class="w"> </span><span class="kt">ViteDevServer</span><span class="p">,</span>
+<span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="nb">Promise</span><span class="o">&lt;</span><span class="ow">void</span><span class="o">&gt;</span>
+</code></pre></div></figure>
+
+<p>It looks up which module node(s) that file produced (a file can map to several — recall <code>fileToModulesMap</code>
+from §3.4), runs any plugin <code>handleHotUpdate</code>/<code>hotUpdate</code> hooks that might customize the set, and then hands
+off to <code>updateModules</code> (<code>hmr.ts:642</code>) for the real work:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">updateModules</span><span class="p">(</span>
+<span class="w">  </span><span class="nx">environment</span><span class="o">:</span><span class="w"> </span><span class="kt">DevEnvironment</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">file</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="p">,</span>
+<span class="w">  </span><span class="kr">module</span><span class="nx">s</span><span class="o">:</span><span class="w"> </span><span class="nx">EnvironmentModuleNode</span><span class="p">[],</span>
+<span class="w">  </span><span class="nx">timestamp</span><span class="o">:</span><span class="w"> </span><span class="kt">number</span><span class="p">,</span>
+<span class="w">  </span><span class="c1">// …</span>
+<span class="p">)</span>
+</code></pre></div></figure>
+
+<p><code>updateModules</code> does three things: <strong>invalidate</strong> each changed module (clear its <code>transformResult</code> so the
+next request re-transforms — §3.6), <strong>compute boundaries</strong> by calling <code>propagateUpdate</code> for each, and then
+either send a list of <code>update</code> messages over the WebSocket or, if any module hit a dead end, send a single
+<code>full-reload</code>.</p>
+<hr />
+<h2 id="43-propagateupdate-the-importer-walk">4.3 <code>propagateUpdate</code>: the importer walk</h2>
+<p>This is the heart of HMR (<code>hmr.ts:768</code>). Given a changed node, walk <em>up</em> through its <code>importers</code> looking for
+a boundary. Read it as a recursive search with four exit conditions:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="kd">function</span><span class="w"> </span><span class="nx">propagateUpdate</span><span class="p">(</span><span class="nx">node</span><span class="p">,</span><span class="w"> </span><span class="nx">traversedModules</span><span class="p">,</span><span class="w"> </span><span class="nx">boundaries</span><span class="p">,</span><span class="w"> </span><span class="nx">currentChain</span><span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="nx">HasDeadEnd</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="c1">// (a) the module accepts its own updates → it IS the boundary</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">node</span><span class="p">.</span><span class="nx">isSelfAccepting</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">boundaries</span><span class="p">.</span><span class="nx">push</span><span class="p">({</span><span class="w"> </span><span class="nx">boundary</span><span class="o">:</span><span class="w"> </span><span class="kt">node</span><span class="p">,</span><span class="w"> </span><span class="nx">acceptedVia</span><span class="o">:</span><span class="w"> </span><span class="kt">node</span><span class="w"> </span><span class="p">});</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="kc">false</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="c1">// (b) no importers and doesn&#39;t accept → dead end → caller must full-reload</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="nx">node</span><span class="p">.</span><span class="nx">acceptedHmrExports</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="o">!</span><span class="nx">node</span><span class="p">.</span><span class="nx">importers</span><span class="p">.</span><span class="nx">size</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="kc">true</span><span class="w"> </span><span class="p">}</span>
+
+<span class="w">  </span><span class="c1">// (c) walk each importer</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kd">const</span><span class="w"> </span><span class="nx">importer</span><span class="w"> </span><span class="k">of</span><span class="w"> </span><span class="nx">node</span><span class="p">.</span><span class="nx">importers</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">importer</span><span class="p">.</span><span class="nx">acceptedHmrDeps</span><span class="p">.</span><span class="nx">has</span><span class="p">(</span><span class="nx">node</span><span class="p">))</span><span class="w"> </span><span class="p">{</span><span class="w">        </span><span class="c1">// importer accepts THIS dep → boundary</span>
+<span class="w">      </span><span class="nx">boundaries</span><span class="p">.</span><span class="nx">push</span><span class="p">({</span><span class="w"> </span><span class="nx">boundary</span><span class="o">:</span><span class="w"> </span><span class="kt">importer</span><span class="p">,</span><span class="w"> </span><span class="nx">acceptedVia</span><span class="o">:</span><span class="w"> </span><span class="kt">node</span><span class="w"> </span><span class="p">});</span><span class="w"> </span><span class="k">continue</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="c1">// (d) otherwise recurse up; if any branch dead-ends, the whole update dead-ends</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">propagateUpdate</span><span class="p">(</span><span class="nx">importer</span><span class="p">,</span><span class="w"> </span><span class="nx">traversedModules</span><span class="p">,</span><span class="w"> </span><span class="nx">boundaries</span><span class="p">,</span><span class="w"> </span><span class="err">…</span><span class="p">))</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="kc">true</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="kc">false</span>
+<span class="p">}</span>
+</code></pre></div></figure>
+
+<p>The four cases (paraphrased from the source — <code>hmr.ts:791</code>, <code>:816</code>, <code>:824</code>, <code>:847</code>):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Case</th>
+<th>Source line</th>
+<th>Meaning</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>(a) self-accepting</td>
+<td><code>hmr.ts:791</code></td>
+<td>the changed module called <code>import.meta.hot.accept()</code></td>
+<td>it's a boundary; stop</td>
+</tr>
+<tr>
+<td>(b) no importers, no accept</td>
+<td><code>hmr.ts:816</code></td>
+<td>top of the chain, nobody handles it</td>
+<td><strong>dead end → full reload</strong></td>
+</tr>
+<tr>
+<td>(c) importer accepts this dep</td>
+<td><code>hmr.ts:824</code></td>
+<td>a parent called <code>accept(['./dep'], …)</code></td>
+<td>parent is a boundary; stop this branch</td>
+</tr>
+<tr>
+<td>(d) keep climbing</td>
+<td><code>hmr.ts:847</code></td>
+<td>nobody here accepts; try their importers</td>
+<td>recurse</td>
+</tr>
+</tbody>
+</table></div>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">text</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code>   edit counter.ts
+        │ propagateUpdate walks UP the importers
+        ▼
+   counter.ts ──importer──► main.ts ──importer──► (entry, no importers)
+        │                      │                        │
+   self-accept?            accepts &#39;./counter&#39;?     no accept + no importers
+     no                       maybe                      → DEAD END
+        └─ climb ──────────────┘                         → full-reload
+                if main.ts accepted ./counter → main.ts is the boundary,
+                send { type:&#39;update&#39;, path:/src/main.ts, acceptedPath:/src/counter.ts }
+</code></pre></div></figure>
+
+<div class="callout note"><span class="ic">🧠</span>
+<p> <strong>Mental model:</strong> HMR is a <strong>search for a responsible adult</strong>. The changed module asks "can I handle
+this myself?" (self-accept). If not, it asks each parent "do you accept changes to me?" If a parent does,
+<em>that</em> parent is the boundary and only it re-runs. If the search climbs all the way to a module with no
+importers and nobody accepted, there's no adult in the room — full reload. This is why a leaf component
+with <code>accept()</code> hot-swaps, but editing a shared util with no accept handlers reloads the page.</p>
+</div>
+<hr />
+<h2 id="44-the-channel-and-the-client">4.4 The channel and the client</h2>
+<p>When <code>updateModules</code> has its boundaries, it serializes them and pushes them down the <strong>WebSocket</strong> created
+by <code>createWebSocketServer</code> (<code>packages/vite/src/node/server/ws.ts:118</code>). The message is structured — for a
+hot update it's roughly <code>{ type: 'update', updates: [{ type: 'js-update', path, acceptedPath, timestamp }] }</code>;
+for a dead end it's <code>{ type: 'full-reload' }</code>.</p>
+<p>On the browser side, the client injected into your app (<code>packages/vite/src/client/client.ts</code>) runs an
+<code>HMRClient</code> (<code>packages/vite/src/shared/hmr.ts:170</code>) that listens for these messages. When a <code>js-update</code>
+arrives, it re-imports the <code>acceptedPath</code> module (with a fresh <code>?t=&lt;timestamp&gt;</code> so the browser fetches the
+new version, not its cache — §3.5) and invokes the accept callback the module registered.</p>
+<p>That registration is the <code>import.meta.hot</code> API, implemented by <code>HMRContext</code>
+(<code>packages/vite/src/shared/hmr.ts:24</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="c1">// in your module:</span>
+<span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">import</span><span class="p">.</span><span class="nx">meta</span><span class="p">.</span><span class="nx">hot</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">import</span><span class="p">.</span><span class="nx">meta</span><span class="p">.</span><span class="nx">hot</span><span class="p">.</span><span class="nx">accept</span><span class="p">((</span><span class="nx">newModule</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="c1">// newModule is the freshly-imported version — swap it in, keep state</span>
+<span class="w">  </span><span class="p">})</span>
+<span class="p">}</span>
+</code></pre></div></figure>
+
+<p><code>accept()</code> with no deps sets <code>isSelfAccepting</code> (case a); <code>accept(['./dep'], cb)</code> adds to the importer's
+<code>acceptedHmrDeps</code> (case c); <code>dispose()</code> lets you tear down side effects before the swap; <code>invalidate()</code> lets
+a module give up and propagate the update further up. Every field on the module node from §3.4
+(<code>isSelfAccepting</code>, <code>acceptedHmrDeps</code>, <code>acceptedHmrExports</code>) is set by exactly these client calls, recorded
+back during <code>import-analysis</code> (§3.5).</p>
+<div class="callout tip"><span class="ic">💡</span>
+<p> <strong>Tip:</strong> frameworks wire <code>import.meta.hot.accept</code> for you — <code>@vitejs/plugin-react</code> and Vue's plugin
+inject self-accepting glue into components, which is why <em>your</em> components hot-swap without you writing a
+single <code>accept</code> call. When you write a plain <code>.ts</code> util with no framework plugin, it has no accept handler
+— so editing it triggers case (d)→(b) and reloads. That asymmetry is not a bug; it's the boundary search.</p>
+</div>
+<hr />
+<h2 id="45-lab-4-make-the-boundary-visible">4.5 Lab 4 — make the boundary visible</h2>
+<p>With <code>labs/vite-hello</code> running, you can <em>watch</em> the difference between a hot update and a full reload. Add
+an explicit accept handler to one module and not another:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="c1">// src/counter.ts — add at the bottom:</span>
+<span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="k">import</span><span class="p">.</span><span class="nx">meta</span><span class="p">.</span><span class="nx">hot</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">import</span><span class="p">.</span><span class="nx">meta</span><span class="p">.</span><span class="nx">hot</span><span class="p">.</span><span class="nx">accept</span><span class="p">(()</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="s1">&#39;[hmr] counter self-accepted&#39;</span><span class="p">))</span>
+<span class="p">}</span>
+</code></pre></div></figure>
+
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">bash</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>labs/vite-hello
+<span class="nv">DEBUG</span><span class="o">=</span>vite:hmr<span class="w"> </span>pnpm<span class="w"> </span>dev
+<span class="c1"># 1) edit counter.ts (which now self-accepts) and save — watch the terminal + browser console</span>
+<span class="c1"># 2) remove the accept block, edit counter.ts again — compare</span>
+</code></pre></div></figure>
+
+<div class="callout lab"><span class="ic">🧪</span>
+<p> <strong>Record in <code>labs/lab4-hmr.md</code>:</strong> the <code>vite:hmr</code> log and browser behavior for both cases. Expected:
+<em>with</em> the accept block, you see an <code>update</code> (the <code>[hmr] counter self-accepted</code> log fires, no reload —
+case a); <em>without</em> it, the walk climbs to a non-accepting top and you get a <code>full-reload</code> (case b). You've
+just made <code>propagateUpdate</code>'s boundary search observable.</p>
+</div>
+<hr />
+<h2 id="46-checkpoint">4.6 Checkpoint</h2>
+<ol>
+<li>Name the three functions in the server-side HMR path, in order, and what each contributes.</li>
+<li>State the four exit conditions of <code>propagateUpdate</code>. Which one causes a full reload?</li>
+<li>What is an "accepting boundary," and what two module-node fields can mark one?</li>
+<li>What does the server send over the WebSocket for a hot update vs a dead end?</li>
+<li>Why do framework components hot-swap without you writing <code>import.meta.hot.accept</code>, while a plain util
+   often forces a reload?</li>
+</ol>
+<div class="callout note">
+<p>If #2 is shaky, re-read §4.3 and the table — the four cases are the whole algorithm. If #5 is shaky,
+re-read §4.4's tip together with §3.5; the accept handlers are recorded during import-analysis, so the two
+chapters connect there.</p>
+</div>
+<hr />
+<h2 class="connect" id="connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</h2>
+<p>HMR is exactly the property <strong>mang</strong> needs and the one micro-frontend architectures historically botch: you
+want to edit one micro-app and hot-swap <em>just that app</em>, not blow away the shell's state or the other apps'
+mounted views. <code>propagateUpdate</code>'s boundary search is the mechanism that makes that possible — if each
+micro-app's entry self-accepts (or your shell registers <code>accept(['./app-x'])</code>), an edit stops at that
+boundary and the command-K shell never reloads. Knowing the algorithm, you can <em>design</em> your micro-app
+contract so updates stay local: give each app a self-accepting entry and you've turned mang's HMR from "hope
+it doesn't full-reload" into a property you control. For <strong>temlet</strong> under Tauri, the WebSocket channel runs
+between the dev server and the webview — when HMR mysteriously full-reloads there, you now know to check
+whether the edited module had a boundary above it, not to blame Tauri.</p>
+<p><strong>Next:</strong> <a href="05-dependency-pre-bundling.html">Chapter 5 — Dependency Pre-Bundling (the Optimizer) →</a></p>
+    <nav class="pager"><a class="prev" href="03-the-dev-server-and-module-graph.html"><span class="lbl">← Previous</span><span class="ttl">The Dev Server, Module Graph &amp; Transform Pipeline</span></a><a class="next" href="05-dependency-pre-bundling.html"><span class="lbl">Next →</span><span class="ttl">Dependency Pre-Bundling (the Optimizer)</span></a></nav>
+  </article></main>
+  <aside class="toc"><nav><h4>On this page</h4>
+<a class="lvl-2" href="#41-why-it-matters">4.1 Why it matters</a>
+<a class="lvl-2" href="#42-the-trigger-a-file-changed">4.2 The trigger: a file changed</a>
+<a class="lvl-2" href="#43-propagateupdate-the-importer-walk">4.3 propagateUpdate: the importer walk</a>
+<a class="lvl-2" href="#44-the-channel-and-the-client">4.4 The channel and the client</a>
+<a class="lvl-2" href="#45-lab-4-make-the-boundary-visible">4.5 Lab 4 — make the boundary visible</a>
+<a class="lvl-2" href="#46-checkpoint">4.6 Checkpoint</a>
+<a class="lvl-2" href="#connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</a>
+</nav></aside>
+</div>
+<footer class="site-foot">
+  <a class="foot-brand" href="https://rumitx.com" target="_blank" rel="noopener"><span class="foot-x">X</span> RumitX</a>
+  Vite Internals Handbook · grounded in <a href="https://github.com/vitejs/vite/tree/v8.0.16" target="_blank" rel="noopener">vitejs/vite</a>
+  @ <code>v8.0.16</code><br>
+  A <a href="https://rumitx.com" target="_blank" rel="noopener">RumitX</a> publication · Edge AI, human-centric design
+</footer>
+<script src="assets/app.js"></script>
+</body>
+</html>
