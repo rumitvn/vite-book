@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glossary &amp; Source-File Index · Vite Internals Handbook · RumitX</title>
+<meta name="description" content="Cuốn sách đọc thẳng từ source về internals của Vite — dev server native-ESM cùng transform pipeline theo yêu cầu, module graph, HMR, dependency pre-bundling bằng esbuild, production build bằng Rolldown, và Environment API.">
+<link rel="icon" type="image/svg+xml" href="../assets/brand/logo_x.svg">
+<meta name="author" content="RumitX">
+<meta name="theme-color" content="#0B1E2D">
+<link rel="alternate" hreflang="en" href="../glossary.html">
+<link rel="alternate" hreflang="vi" href="glossary.html">
+<link rel="alternate" hreflang="x-default" href="../glossary.html">
+<link rel="stylesheet" href="../assets/styles.css">
+<link rel="stylesheet" href="../assets/code.css">
+<style>
+.lang-switch{display:inline-flex;align-items:center;gap:.1rem;padding:.15rem;
+  border:1px solid var(--border);border-radius:999px;background:var(--surface);
+  font-family:var(--font-mono);font-size:.7rem;line-height:1;letter-spacing:.04em}
+.lang-switch span,.lang-switch a{padding:.3rem .5rem;border-radius:999px;text-decoration:none}
+.lang-switch span{background:var(--rx-navy,#0B1E2D);color:#fff;font-weight:700}
+.lang-switch a{color:var(--text-faint)}
+.lang-switch a:hover{color:var(--accent);text-decoration:none}
+@media print{.lang-switch{display:none}}
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<header class="header">
+  <button class="icon-btn" id="menu-btn" aria-label="Open navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+  <a class="brand" href="index.html"><span class="mark"><span>X</span></span> Vite Internals Handbook</a>
+  <span class="spacer"></span>
+  <span class="meta-pill">pinned&nbsp;v8.0.16</span>
+  <div class="lang-switch"><a href="../glossary.html" hreflang="en">EN</a><span aria-current="true">VI</span></div>
+  <button class="icon-btn" id="theme-btn" aria-label="Toggle theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+</header>
+<div class="backdrop"></div>
+<div class="shell">
+  <aside class="rail"><nav>
+<a class="brand-mini" href="index.html"><img src="../assets/brand/logo_x.svg" alt="" width="22" height="22"><span class="bm-name">RumitX</span><span class="bm-pub">Vite Internals Handbook</span></a>
+<h4>Chương</h4>
+<a class="" href="00-environment-and-esm-refresher.html"><span class="num">00</span><span>Environment &amp; TS / ESM / Native-Module Refresher</span></a>
+<a class="" href="01-mental-model-and-repo-map.html"><span class="num">01</span><span>Mental Model &amp; Repo Map</span></a>
+<a class="" href="02-config-and-the-plugin-container.html"><span class="num">02</span><span>Config Resolution &amp; the Plugin Container</span></a>
+<a class="" href="03-the-dev-server-and-module-graph.html"><span class="num">03</span><span>The Dev Server, Module Graph &amp; Transform Pipeline</span><span class="flag">★</span></a>
+<a class="" href="04-hmr.html"><span class="num">04</span><span>HMR: Boundary Propagation &amp; import.meta.hot</span></a>
+<a class="" href="05-dependency-pre-bundling.html"><span class="num">05</span><span>Dependency Pre-Bundling (the Optimizer)</span></a>
+<a class="" href="06-production-build-rolldown.html"><span class="num">06</span><span>The Production Build (Rolldown)</span></a>
+<a class="" href="07-ssr-and-environments.html"><span class="num">07</span><span>SSR, the Module Runner &amp; the Environment API</span></a>
+<a class="" href="08-capstone-plugin-and-staying-current.html"><span class="num">08</span><span>Capstone: Write a Plugin &amp; Stay Current</span></a>
+<h4>Tham khảo</h4>
+<a class="active" href="glossary.html"><span class="num">§</span><span>Glossary &amp; Index</span></a>
+<a href="https://github.com/rumitvn/vite-book" target="_blank" rel="noopener"><span class="num">↗</span><span>GitHub repo</span></a>
+</nav></aside>
+  <main class="content"><article class="article">
+    <div class="crumbs"><a href="index.html">Handbook</a> / Tham khảo</div>
+    <h1 id="glossary-source-file-index">Glossary &amp; Source-File Index</h1>
+<p>Tra cứu nhanh các thuật ngữ nội bộ của Vite dùng trong cuốn sách này. Pinned tag <code>v8.0.16</code>
+(commit <code>f94df87</code>). Mọi citation trỏ vào bản clone local ở <code>../vite/packages/vite/src/</code>.</p>
+<h2 id="core-concepts">Core concepts</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>One-liner</th>
+<th>Chapter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Native ESM dev server</strong></td>
+<td>ở chế độ dev Vite không bao giờ bundle; chính module loader của trình duyệt kéo một chuỗi fetch từng module</td>
+<td>0, 1, 3</td>
+</tr>
+<tr>
+<td><strong>Bare specifier</strong></td>
+<td>một import kiểu <code>'vue'</code> không có <code>/</code>, <code>./</code>, <code>../</code> — trình duyệt từ chối nó; đây là lý do Vite phải rewrite các import</td>
+<td>0, 3</td>
+</tr>
+<tr>
+<td><strong>Dev-vs-build duality</strong></td>
+<td><code>vite</code> = một server transform module một cách lười biếng; <code>vite build</code> = Rolldown bundle ngay lập tức; cùng một config + plugins</td>
+<td>1, 6</td>
+</tr>
+<tr>
+<td><strong><code>InlineConfig</code> → <code>ResolvedConfig</code></strong></td>
+<td>config thưa của user được normalize đúng một lần thành object dày, đã frozen mà mọi tầng đều đọc</td>
+<td>0, 2</td>
+</tr>
+<tr>
+<td><strong>The seam</strong></td>
+<td>phần đầu là plugin-container dùng chung, so với phần sau dev/build tách nhánh; nguồn gốc của chuyện "chạy được ở dev, hỏng ở build"</td>
+<td>1, 6</td>
+</tr>
+<tr>
+<td><strong>The cascade</strong></td>
+<td>một lần load trang là rất nhiều request — mỗi import được rewrite lại kích hoạt <code>GET</code> tiếp theo; cả graph do trình duyệt dựng nên</td>
+<td>1, 3</td>
+</tr>
+<tr>
+<td><strong>oxc</strong></td>
+<td>toolchain viết bằng Rust lo phần transpile TS/JSX ở dev (v8 đã thay plugin transform của esbuild)</td>
+<td>2, 5</td>
+</tr>
+<tr>
+<td><strong>Rolldown</strong></td>
+<td>bundler viết bằng Rust, tương thích Rollup, dùng cho pre-bundling ở dev và cho production build (v8)</td>
+<td>5, 6</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="config-the-plugin-container">Config &amp; the plugin container</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>One-liner</th>
+<th>Chapter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>resolveConfig</code></strong></td>
+<td>bộ normalize chạy một lần mỗi process: <code>InlineConfig</code> → <code>ResolvedConfig</code>; sắp thứ tự plugins, resolve paths/env</td>
+<td>2</td>
+</tr>
+<tr>
+<td><strong><code>sortUserPlugins</code></strong></td>
+<td>chia plugin của user thành <code>[pre, normal, post]</code> dựa theo field <code>enforce</code></td>
+<td>2</td>
+</tr>
+<tr>
+<td><strong><code>resolvePlugins</code></strong></td>
+<td>đan các nhóm plugin của user vào đám built-in đã sắp thứ tự; <code>import-analysis</code> nằm cuối</td>
+<td>2</td>
+</tr>
+<tr>
+<td><strong>Plugin container</strong></td>
+<td>phần Vite mô phỏng lại hook driver của Rollup, ở v8 thì tách riêng theo từng environment</td>
+<td>2</td>
+</tr>
+<tr>
+<td><strong><code>resolveId</code> / <code>load</code></strong></td>
+<td>hook short-circuit: plugin đầu tiên trả về non-null là thắng</td>
+<td>2, 3</td>
+</tr>
+<tr>
+<td><strong><code>transform</code></strong></td>
+<td>một fold hook: mọi plugin đều chạy, plugin sau thấy output của plugin trước; sourcemaps ghép lại với nhau</td>
+<td>2, 3</td>
+</tr>
+<tr>
+<td><strong><code>enforce: 'pre' \| 'post'</code></strong></td>
+<td>núm chỉnh thứ tự duy nhất: pre chạy trước khi resolve, post chạy ngay trước <code>import-analysis</code></td>
+<td>2</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="the-dev-server-the-flagship">The dev server (the flagship)</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>One-liner</th>
+<th>Chapter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>transformRequest</code></strong></td>
+<td>hàm mà cả dev server xoay quanh: URL → <code>{ code, map, etag, deps }</code></td>
+<td>3</td>
+</tr>
+<tr>
+<td><strong><code>doTransform</code> / <code>loadAndTransform</code></strong></td>
+<td>check cache + resolve, rồi load (fallback về fs) + transform theo chuỗi</td>
+<td>3</td>
+</tr>
+<tr>
+<td><strong><code>EnvironmentModuleGraph</code></strong></td>
+<td>cache theo từng environment (các map url/id/etag) + dependency graph; thứ mà HMR đi dọc theo</td>
+<td>3, 4, 7</td>
+</tr>
+<tr>
+<td><strong><code>EnvironmentModuleNode</code></strong></td>
+<td>một module: url/id/file, các cạnh <code>importers</code>/<code>importedModules</code>, <code>transformResult</code>, cờ HMR</td>
+<td>3, 4</td>
+</tr>
+<tr>
+<td><strong><code>import-analysis</code></strong></td>
+<td>plugin cuối cùng; rewrite mỗi import thành một URL fetch được và ghi lại các cạnh của graph</td>
+<td>3</td>
+</tr>
+<tr>
+<td><strong><code>?v=&lt;hash&gt;</code> / <code>?t=&lt;timestamp&gt;</code></strong></td>
+<td>cache key của dep (bất biến) / cache-bust HMR cho app-module</td>
+<td>3, 5</td>
+</tr>
+<tr>
+<td><strong>Three caches</strong></td>
+<td>dedupe các request đang bay → HTTP 304 (etag) → <code>transformResult</code> trong bộ nhớ</td>
+<td>3</td>
+</tr>
+<tr>
+<td><strong>Soft vs hard invalidation</strong></td>
+<td>soft = chỉ refresh lại timestamp của import; hard = xoá result và transform lại</td>
+<td>3, 4</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="hmr">HMR</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>One-liner</th>
+<th>Chapter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>handleHMRUpdate</code></strong></td>
+<td>cửa vào từ watcher: file đổi → những module node nào → <code>updateModules</code></td>
+<td>4</td>
+</tr>
+<tr>
+<td><strong><code>updateModules</code></strong></td>
+<td>invalidate, tính các boundary, rồi gửi các <code>update</code> hoặc một <code>full-reload</code></td>
+<td>4</td>
+</tr>
+<tr>
+<td><strong><code>propagateUpdate</code></strong></td>
+<td>vòng đi ngược theo importer để tìm một boundary chịu accept</td>
+<td>4</td>
+</tr>
+<tr>
+<td><strong>Accepting boundary</strong></td>
+<td>một module tự xử lý update của chính nó (<code>isSelfAccepting</code>) hoặc của một dep (<code>acceptedHmrDeps</code>)</td>
+<td>4</td>
+</tr>
+<tr>
+<td><strong>Dead end → full reload</strong></td>
+<td>vòng đi chạm tới một module không có importer nào và cũng không ai accept</td>
+<td>4</td>
+</tr>
+<tr>
+<td><strong><code>import.meta.hot</code></strong></td>
+<td>API phía client (<code>HMRContext</code>): <code>accept</code> / <code>dispose</code> / <code>invalidate</code></td>
+<td>4</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="dependency-pre-bundling">Dependency pre-bundling</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>One-liner</th>
+<th>Chapter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>The optimizer</strong></td>
+<td>bundle <code>node_modules</code> của bạn ra <code>.vite/deps/</code>; thứ duy nhất Vite bundle ở dev</td>
+<td>5</td>
+</tr>
+<tr>
+<td><strong>Scan (esbuild)</strong></td>
+<td><code>scanImports</code> bò qua source để phát hiện các bare dep (ở v8 vẫn là esbuild)</td>
+<td>5</td>
+</tr>
+<tr>
+<td><strong>Bundle (Rolldown)</strong></td>
+<td>các dep tìm được sẽ do Rolldown bundle, không phải esbuild — dù comment còn cũ</td>
+<td>5</td>
+</tr>
+<tr>
+<td><strong><code>_metadata.json</code> / <code>getDepHash</code></strong></td>
+<td>vân tay nội dung của lockfile + config; check tính hợp lệ của cache và là key <code>?v=</code></td>
+<td>5</td>
+</tr>
+<tr>
+<td><strong>Mid-session discovery</strong></td>
+<td>một dep bị bỏ sót được tìm ra giữa lúc dev sẽ re-bundle và kích hoạt một full reload</td>
+<td>5</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="build-environments">Build &amp; environments</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>One-liner</th>
+<th>Chapter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>build()</code></strong></td>
+<td><code>vite build</code>: re-resolve config cho production, chạy Rolldown theo từng environment</td>
+<td>6</td>
+</tr>
+<tr>
+<td><strong><code>index.html</code> as entry</strong></td>
+<td>input mặc định của Rolldown cho một app; file HTML là gốc của graph</td>
+<td>6</td>
+</tr>
+<tr>
+<td><strong><code>rollupOptions</code></strong></td>
+<td>field config giữ nguyên cái tên thời Rollup dù giờ Rolldown mới là bên tiêu thụ nó</td>
+<td>6</td>
+</tr>
+<tr>
+<td><strong>Manifest</strong></td>
+<td><code>manifest.json</code> ánh xạ file source sang output đã hash; bản build tương đương với cú rewrite ở dev</td>
+<td>6</td>
+</tr>
+<tr>
+<td><strong><code>ssrTransform</code></strong></td>
+<td>rewrite các import thành <em>lời gọi function</em> ở runtime (khác với URL của <code>import-analysis</code>)</td>
+<td>7</td>
+</tr>
+<tr>
+<td><strong>Module runner</strong></td>
+<td>chạy các module dạng ssr trong một scope server với cache riêng; HMR phía server</td>
+<td>7</td>
+</tr>
+<tr>
+<td><strong><code>DevEnvironment</code></strong></td>
+<td>cỗ máy dev cho từng target: graph riêng, plugin container, optimizer, hot channel</td>
+<td>3, 7</td>
+</tr>
+<tr>
+<td><strong>Environment API</strong></td>
+<td>client/ssr chỉ là các environment có tên; <code>transformRequest(env, url)</code> là một hàm thuần của cả hai</td>
+<td>7</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="mechanism-from-the-source-habits">Mechanism / from-the-source habits</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>One-liner</th>
+<th>Chapter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Virtual module</strong></td>
+<td>một module không có file; plugin <code>resolveId</code> giành lấy một id có tiền tố <code>\0</code> còn <code>load</code> tự bịa ra source cho nó</td>
+<td>8</td>
+</tr>
+<tr>
+<td><strong><code>\0</code> prefix</strong></td>
+<td>"id nội bộ — đừng đọc từ disk, đừng lộ ra sourcemap" (quy ước của Rollup/Rolldown)</td>
+<td>8</td>
+</tr>
+<tr>
+<td><strong>Re-pin / re-sync</strong></td>
+<td>clone lại ở một tag mới, verify lại các citation, kiểm ba invariant của v8-frontier</td>
+<td>8</td>
+</tr>
+<tr>
+<td><strong>Comment drift</strong></td>
+<td>khi comment và các import nói ngược nhau (ví dụ ghi "esbuild" ở chỗ Rolldown chạy), hãy tin các import</td>
+<td>5, 8</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="key-files-source-index">Key files (source index)</h2>
+<p>Những symbol mà cuốn sách này dựa vào, ánh xạ tới <code>../vite/packages/vite/src/</code> ở <code>v8.0.16</code> (<code>f94df87</code>).
+Verify lại bằng <code>sed -n "&lt;line&gt;p" &lt;file&gt;</code> sau khi re-pin (Chapter 8).</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Symbol</th>
+<th>File:line</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>resolveConfig</code></td>
+<td><code>node/config.ts:1379</code></td>
+<td>normalize <code>InlineConfig</code> → <code>ResolvedConfig</code></td>
+</tr>
+<tr>
+<td><code>sortUserPlugins</code></td>
+<td><code>node/config.ts:2220</code></td>
+<td>chia plugin của user thành pre/normal/post</td>
+</tr>
+<tr>
+<td><code>resolvePlugins</code></td>
+<td><code>node/plugins/index.ts:43</code></td>
+<td>danh sách plugin built-in + user đã sắp thứ tự</td>
+</tr>
+<tr>
+<td><code>importAnalysisPlugin</code></td>
+<td><code>node/plugins/index.ts:156</code> (def at <code>plugins/importAnalysis.ts:225</code>)</td>
+<td>cú rewrite import — được thêm vào cuối cùng</td>
+</tr>
+<tr>
+<td><code>createEnvironmentPluginContainer</code></td>
+<td><code>node/server/pluginContainer.ts:150</code></td>
+<td>dựng một plugin container cho từng environment</td>
+</tr>
+<tr>
+<td><code>EnvironmentPluginContainer</code></td>
+<td><code>node/server/pluginContainer.ts:175</code></td>
+<td>class của container</td>
+</tr>
+<tr>
+<td><code>.resolveId</code> / <code>.load</code> / <code>.transform</code></td>
+<td><code>pluginContainer.ts:352</code> / <code>:478</code> / <code>:529</code></td>
+<td>ba hook driver</td>
+</tr>
+<tr>
+<td><code>createServer</code> / <code>_createServer</code></td>
+<td><code>node/server/index.ts:470</code> / <code>:476</code></td>
+<td>factory của dev server</td>
+</tr>
+<tr>
+<td><code>cachedTransformMiddleware</code></td>
+<td><code>node/server/index.ts:960</code></td>
+<td>etag → 304 trước khi transform</td>
+</tr>
+<tr>
+<td><code>transformMiddleware</code></td>
+<td><code>node/server/index.ts:1001</code> (def at <code>server/middlewares/transform.ts:112</code>)</td>
+<td>middleware transform trung tâm</td>
+</tr>
+<tr>
+<td><code>transformRequest</code></td>
+<td><code>node/server/transformRequest.ts:78</code></td>
+<td>URL → <code>TransformResult</code></td>
+</tr>
+<tr>
+<td><code>doTransform</code></td>
+<td><code>node/server/transformRequest.ts:150</code></td>
+<td>check cache + resolve</td>
+</tr>
+<tr>
+<td><code>loadAndTransform</code></td>
+<td><code>node/server/transformRequest.ts:237</code></td>
+<td>load (fallback về fs) + transform theo chuỗi</td>
+</tr>
+<tr>
+<td><code>getCachedTransformResult</code></td>
+<td><code>node/server/transformRequest.ts:209</code></td>
+<td>hit cache trong bộ nhớ</td>
+</tr>
+<tr>
+<td><code>handleModuleSoftInvalidation</code></td>
+<td><code>node/server/transformRequest.ts:453</code></td>
+<td>tái dùng code, bump timestamp <code>?t=</code></td>
+</tr>
+<tr>
+<td><code>EnvironmentModuleNode</code></td>
+<td><code>node/server/moduleGraph.ts:14</code></td>
+<td>một module + các cạnh + cache của nó</td>
+</tr>
+<tr>
+<td><code>EnvironmentModuleGraph</code></td>
+<td><code>node/server/moduleGraph.ts:90</code></td>
+<td>graph theo từng environment</td>
+</tr>
+<tr>
+<td><code>.getModuleByUrl</code> / <code>.invalidateModule</code> / <code>.updateModuleInfo</code></td>
+<td><code>moduleGraph.ts:123</code> / <code>:166</code> / <code>:252</code></td>
+<td>tra cứu / xoá / nối các cạnh</td>
+</tr>
+<tr>
+<td><code>.ensureEntryFromUrl</code></td>
+<td><code>node/server/moduleGraph.ts:333</code></td>
+<td>tạo lười một node cho một URL</td>
+</tr>
+<tr>
+<td><code>ModuleGraph</code> (back-compat facade)</td>
+<td><code>node/server/mixedModuleGraph.ts:248</code></td>
+<td>view gộp chung xuyên environment</td>
+</tr>
+<tr>
+<td><code>importAnalysisPlugin</code> / transform hook</td>
+<td><code>node/plugins/importAnalysis.ts:225</code> / <code>:264</code></td>
+<td>rewrite các import, chèn HMR</td>
+</tr>
+<tr>
+<td><code>handleHMRUpdate</code></td>
+<td><code>node/server/hmr.ts:380</code></td>
+<td>cửa vào từ watcher</td>
+</tr>
+<tr>
+<td><code>updateModules</code></td>
+<td><code>node/server/hmr.ts:642</code></td>
+<td>invalidate + boundary + báo tin</td>
+</tr>
+<tr>
+<td><code>propagateUpdate</code></td>
+<td><code>node/server/hmr.ts:768</code></td>
+<td>vòng đi ngược importer tìm boundary</td>
+</tr>
+<tr>
+<td><code>createWebSocketServer</code></td>
+<td><code>node/server/ws.ts:118</code></td>
+<td>kênh HMR</td>
+</tr>
+<tr>
+<td><code>HMRContext</code> / <code>HMRClient</code></td>
+<td><code>shared/hmr.ts:24</code> / <code>:170</code></td>
+<td><code>import.meta.hot</code> / phía client</td>
+</tr>
+<tr>
+<td><code>optimizeDeps</code></td>
+<td><code>node/optimizer/index.ts:283</code></td>
+<td>cửa vào pre-bundle</td>
+</tr>
+<tr>
+<td><code>runOptimizeDeps</code></td>
+<td><code>node/optimizer/index.ts:511</code></td>
+<td>runner tối ưu chạy lười</td>
+</tr>
+<tr>
+<td><code>discoverProjectDependencies</code></td>
+<td><code>node/optimizer/index.ts:451</code></td>
+<td>bọc quanh phần scan</td>
+</tr>
+<tr>
+<td><code>scanImports</code></td>
+<td><code>node/optimizer/scan.ts:113</code></td>
+<td>dep scan bằng esbuild</td>
+</tr>
+<tr>
+<td><code>getDepHash</code></td>
+<td><code>node/optimizer/index.ts:1344</code></td>
+<td>vân tay lockfile+config</td>
+</tr>
+<tr>
+<td><code>build</code></td>
+<td><code>node/build.ts:551</code></td>
+<td>cửa vào <code>vite build</code></td>
+</tr>
+<tr>
+<td><code>resolveRolldownOptions</code></td>
+<td><code>node/build.ts:576</code></td>
+<td>lắp các option cho Rolldown (<code>index.html</code> là entry)</td>
+</tr>
+<tr>
+<td><code>rolldown(...)</code></td>
+<td><code>node/build.ts:874</code></td>
+<td>chạy bundler</td>
+</tr>
+<tr>
+<td><code>DevEnvironment</code></td>
+<td><code>node/server/environment.ts:54</code></td>
+<td>cỗ máy dev cho từng target</td>
+</tr>
+<tr>
+<td><code>BaseEnvironment</code></td>
+<td><code>node/baseEnvironment.ts:104</code></td>
+<td>base dùng chung cho dev+build</td>
+</tr>
+<tr>
+<td><code>createServerModuleRunner</code></td>
+<td><code>node/ssr/runtime/serverModuleRunner.ts:143</code></td>
+<td>module runner cho SSR</td>
+</tr>
+<tr>
+<td><code>ssrTransform</code></td>
+<td><code>node/ssr/ssrTransform.ts:33</code></td>
+<td>rewrite các import thành lời gọi runner</td>
+</tr>
+<tr>
+<td><code>Plugin</code> interface</td>
+<td><code>node/plugin.ts:101</code></td>
+<td>kiểu plugin của Vite (mở rộng từ Rolldown)</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<p><em>A RumitX publication · <a href="https://rumitx.com">rumitx.com</a></em></p>
+    <nav class="pager"><a class="prev" href="08-capstone-plugin-and-staying-current.html"><span class="lbl">← Trước</span><span class="ttl">Capstone: Write a Plugin &amp; Stay Current</span></a><span class="placeholder"></span></nav>
+  </article></main>
+  <aside class="toc"><nav><h4>Trong trang này</h4>
+<a class="lvl-2" href="#core-concepts">Core concepts</a>
+<a class="lvl-2" href="#config-the-plugin-container">Config &amp; the plugin container</a>
+<a class="lvl-2" href="#the-dev-server-the-flagship">The dev server (the flagship)</a>
+<a class="lvl-2" href="#hmr">HMR</a>
+<a class="lvl-2" href="#dependency-pre-bundling">Dependency pre-bundling</a>
+<a class="lvl-2" href="#build-environments">Build &amp; environments</a>
+<a class="lvl-2" href="#mechanism-from-the-source-habits">Mechanism / from-the-source habits</a>
+<a class="lvl-2" href="#key-files-source-index">Key files (source index)</a>
+</nav></aside>
+</div>
+<footer class="site-foot">
+  <a class="foot-brand" href="https://rumitx.com" target="_blank" rel="noopener"><span class="foot-x">X</span> RumitX</a>
+  Vite Internals Handbook · neo vào <a href="https://github.com/vitejs/vite/tree/v8.0.16" target="_blank" rel="noopener">vitejs/vite</a>
+  @ <code>v8.0.16</code><br>
+  Một ấn phẩm của <a href="https://rumitx.com" target="_blank" rel="noopener">RumitX</a> · Edge AI, human-centric design
+</footer>
+<script src="../assets/app.js"></script>
+</body>
+</html>

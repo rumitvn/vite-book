@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 8 — Capstone: Write a Plugin &amp; Stay Current · Vite Internals Handbook · RumitX</title>
+<meta name="description" content="Cuốn sách đọc thẳng từ source về internals của Vite — dev server native-ESM cùng transform pipeline theo yêu cầu, module graph, HMR, dependency pre-bundling bằng esbuild, production build bằng Rolldown, và Environment API.">
+<link rel="icon" type="image/svg+xml" href="../assets/brand/logo_x.svg">
+<meta name="author" content="RumitX">
+<meta name="theme-color" content="#0B1E2D">
+<link rel="alternate" hreflang="en" href="../08-capstone-plugin-and-staying-current.html">
+<link rel="alternate" hreflang="vi" href="08-capstone-plugin-and-staying-current.html">
+<link rel="alternate" hreflang="x-default" href="../08-capstone-plugin-and-staying-current.html">
+<link rel="stylesheet" href="../assets/styles.css">
+<link rel="stylesheet" href="../assets/code.css">
+<style>
+.lang-switch{display:inline-flex;align-items:center;gap:.1rem;padding:.15rem;
+  border:1px solid var(--border);border-radius:999px;background:var(--surface);
+  font-family:var(--font-mono);font-size:.7rem;line-height:1;letter-spacing:.04em}
+.lang-switch span,.lang-switch a{padding:.3rem .5rem;border-radius:999px;text-decoration:none}
+.lang-switch span{background:var(--rx-navy,#0B1E2D);color:#fff;font-weight:700}
+.lang-switch a{color:var(--text-faint)}
+.lang-switch a:hover{color:var(--accent);text-decoration:none}
+@media print{.lang-switch{display:none}}
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<header class="header">
+  <button class="icon-btn" id="menu-btn" aria-label="Open navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+  <a class="brand" href="index.html"><span class="mark"><span>X</span></span> Vite Internals Handbook</a>
+  <span class="spacer"></span>
+  <span class="meta-pill">pinned&nbsp;v8.0.16</span>
+  <div class="lang-switch"><a href="../08-capstone-plugin-and-staying-current.html" hreflang="en">EN</a><span aria-current="true">VI</span></div>
+  <button class="icon-btn" id="theme-btn" aria-label="Toggle theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+</header>
+<div class="backdrop"></div>
+<div class="shell">
+  <aside class="rail"><nav>
+<a class="brand-mini" href="index.html"><img src="../assets/brand/logo_x.svg" alt="" width="22" height="22"><span class="bm-name">RumitX</span><span class="bm-pub">Vite Internals Handbook</span></a>
+<h4>Chương</h4>
+<a class="" href="00-environment-and-esm-refresher.html"><span class="num">00</span><span>Environment &amp; TS / ESM / Native-Module Refresher</span></a>
+<a class="" href="01-mental-model-and-repo-map.html"><span class="num">01</span><span>Mental Model &amp; Repo Map</span></a>
+<a class="" href="02-config-and-the-plugin-container.html"><span class="num">02</span><span>Config Resolution &amp; the Plugin Container</span></a>
+<a class="" href="03-the-dev-server-and-module-graph.html"><span class="num">03</span><span>The Dev Server, Module Graph &amp; Transform Pipeline</span><span class="flag">★</span></a>
+<a class="" href="04-hmr.html"><span class="num">04</span><span>HMR: Boundary Propagation &amp; import.meta.hot</span></a>
+<a class="" href="05-dependency-pre-bundling.html"><span class="num">05</span><span>Dependency Pre-Bundling (the Optimizer)</span></a>
+<a class="" href="06-production-build-rolldown.html"><span class="num">06</span><span>The Production Build (Rolldown)</span></a>
+<a class="" href="07-ssr-and-environments.html"><span class="num">07</span><span>SSR, the Module Runner &amp; the Environment API</span></a>
+<a class="active" href="08-capstone-plugin-and-staying-current.html"><span class="num">08</span><span>Capstone: Write a Plugin &amp; Stay Current</span></a>
+<h4>Tham khảo</h4>
+<a class="" href="glossary.html"><span class="num">§</span><span>Glossary &amp; Index</span></a>
+<a href="https://github.com/rumitvn/vite-book" target="_blank" rel="noopener"><span class="num">↗</span><span>GitHub repo</span></a>
+</nav></aside>
+  <main class="content"><article class="article">
+    <div class="crumbs"><a href="index.html">Handbook</a> / Chương 08</div>
+    <h1 id="chapter-8-capstone-write-a-plugin-stay-current">Chapter 8 — Capstone: Write a Plugin &amp; Stay Current</h1>
+<div class="callout goal">
+<p><strong>Goal:</strong> Ghép tất cả lại. Viết một Vite plugin thật với một <strong>virtual module</strong> — tận dụng <code>resolveId</code>,
+<code>load</code>, và <code>transform</code> từ Chapter 2 cùng dev pipeline từ Chapter 3 — rồi học cách tự đọc hiểu một Vite PR
+đã merge mà không cần trợ giúp, và re-sync lại các citation của cuốn sách này sau khi bạn re-pin sang một
+tag mới hơn. Grounded trên <code>vitejs/vite</code> tại <strong><code>v8.0.16</code></strong> (<code>f94df87</code>).</p>
+</div>
+<hr />
+<h2 id="81-vi-sao-quan-trong">8.1 Vì sao quan trọng</h2>
+<p>Bạn đã đọc kỹ cỗ máy; giờ hãy dựng một thứ cắm vào nó. Một plugin chính là bằng chứng cho thấy bạn hiểu
+plugin container (Ch 2) và transform pipeline (Ch 3) — và virtual-module là dạng plugin hữu dụng nhất,
+đúng cái dạng đứng sau <code>vite/client</code>, env injection, và cả tá plugin trong hệ sinh thái. Rồi hai kỹ năng
+sẽ giữ cho kiến thức của bạn khỏi mục nát: đọc <em>các thay đổi</em> của source (PR), và re-pin lại cuốn sách khi
+Vite đổi — mà nó đổi rất nhanh trên nhánh v8.</p>
+<hr />
+<h2 id="82-interface-plugin-mot-lan-nua">8.2 Interface <code>Plugin</code>, một lần nữa</h2>
+<p>Mọi thứ bạn sắp viết đều tuân theo <code>Plugin</code> (<code>packages/vite/src/node/plugin.ts:101</code>), interface này extend
+plugin type của Rolldown rồi thêm các hook của Vite. Bốn hook bạn đã gặp gánh gần như toàn bộ plugin thực tế:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Hook</th>
+<th>Strategy (§2.4)</th>
+<th>Việc nó làm</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>resolveId(id, importer)</code></td>
+<td>first-wins</td>
+<td>nhận một specifier, trả về một id (hoặc <code>null</code>)</td>
+</tr>
+<tr>
+<td><code>load(id)</code></td>
+<td>first-wins</td>
+<td>tạo source cho một id bạn đã nhận (hoặc <code>null</code>)</td>
+</tr>
+<tr>
+<td><code>transform(code, id)</code></td>
+<td>fold</td>
+<td>rewrite source mà bạn không nhất thiết đã nhận</td>
+</tr>
+<tr>
+<td><code>configResolved(config)</code></td>
+<td>—</td>
+<td>bắt lấy <code>ResolvedConfig</code> (Ch 2) cho các hook sau</td>
+</tr>
+</tbody>
+</table></div>
+<p>Thêm <code>enforce: 'pre' | 'post'</code> để điều khiển bạn chèn vào chỗ nào trong pipeline (§2.3), và <code>applyToEnvironment</code>
+để opt in/out theo từng environment (§7.5).</p>
+<hr />
+<h2 id="83-capstone-plugin-mot-virtual-module">8.3 Capstone plugin — một virtual module</h2>
+<p>Một <em>virtual module</em> là một module không có file nào trên disk — plugin của bạn tự bịa ra cả id lẫn nội dung
+của nó. Quy ước (mà bạn có thể tự kiểm chứng với bất kỳ plugin built-in nào): một id public như
+<code>virtual:build-info</code>, resolve thành một internal id có tiền tố <code>\0</code> để không plugin nào khác hay filesystem
+đụng vào nó.</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="c1">// labs/vite-hello/plugins/build-info.ts</span>
+<span class="k">import</span><span class="w"> </span><span class="kr">type</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">Plugin</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s1">&#39;vite&#39;</span>
+
+<span class="k">export</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">buildInfo</span><span class="p">()</span><span class="o">:</span><span class="w"> </span><span class="nx">Plugin</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">VIRTUAL_ID</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;virtual:build-info&#39;</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">RESOLVED_ID</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;\0&#39;</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="nx">VIRTUAL_ID</span><span class="w">   </span><span class="c1">// \0 = &quot;this is mine, leave it alone&quot;</span>
+<span class="w">  </span><span class="kd">let</span><span class="w"> </span><span class="nx">mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;development&#39;</span>
+
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;demo:build-info&#39;</span><span class="p">,</span>
+
+<span class="w">    </span><span class="nx">configResolved</span><span class="p">(</span><span class="nx">config</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">           </span><span class="c1">// Ch 2 — grab resolved config</span>
+<span class="w">      </span><span class="nx">mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">config</span><span class="p">.</span><span class="nx">command</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s1">&#39;build&#39;</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="s1">&#39;production&#39;</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;development&#39;</span>
+<span class="w">    </span><span class="p">},</span>
+
+<span class="w">    </span><span class="nx">resolveId</span><span class="p">(</span><span class="nx">id</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">                    </span><span class="c1">// Ch 2 — first-wins: claim the id</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">id</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="nx">VIRTUAL_ID</span><span class="p">)</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="nx">RESOLVED_ID</span>
+<span class="w">    </span><span class="p">},</span>
+
+<span class="w">    </span><span class="nx">load</span><span class="p">(</span><span class="nx">id</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">                         </span><span class="c1">// Ch 2 — produce its source</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">id</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="nx">RESOLVED_ID</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="k">return</span><span class="w"> </span><span class="sb">`export const buildMode = </span><span class="si">${</span><span class="nb">JSON</span><span class="p">.</span><span class="nx">stringify</span><span class="p">(</span><span class="nx">mode</span><span class="p">)</span><span class="si">}</span>
+<span class="sb">export const builtAt = </span><span class="si">${</span><span class="nb">JSON</span><span class="p">.</span><span class="nx">stringify</span><span class="p">(</span><span class="ow">new</span><span class="w"> </span><span class="nb">Date</span><span class="p">().</span><span class="nx">toISOString</span><span class="p">())</span><span class="si">}</span><span class="sb">`</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div></figure>
+
+<p>Nối dây nó lại và import virtual module đó từ app của bạn:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="c1">// vite.config.ts</span>
+<span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">buildInfo</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s1">&#39;./plugins/build-info&#39;</span>
+<span class="k">export</span><span class="w"> </span><span class="k">default</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">plugins</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="nx">buildInfo</span><span class="p">()]</span><span class="w"> </span><span class="p">}</span>
+
+<span class="c1">// src/main.ts</span>
+<span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">buildMode</span><span class="p">,</span><span class="w"> </span><span class="nx">builtAt</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s1">&#39;virtual:build-info&#39;</span>
+<span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="nx">buildMode</span><span class="p">,</span><span class="w"> </span><span class="nx">builtAt</span><span class="p">)</span>
+</code></pre></div></figure>
+
+<p>Lần theo chuyện gì xảy ra, đối chiếu với Chapter 3: browser request cái URL đã được rewrite cho
+<code>virtual:build-info</code>; <code>transformRequest</code> → <code>resolveId</code> trả về <code>\0</code>-id của bạn (nên filesystem fallback trong
+<code>loadAndTransform</code>, <code>transformRequest.ts:284</code>, bị bỏ qua); <code>load</code> trả về source bạn đã tạo; <code>import-analysis</code>
+(§3.5) xử lý nó như bất kỳ module nào khác rồi bỏ vào graph. Bạn vừa chèn một node vào graph của dev server
+mà node đó không tương ứng với file nào. Đó là toàn bộ pattern.</p>
+<div class="callout tip"><span class="ic">💡</span>
+<p> <strong>Tip:</strong> tiền tố <code>\0</code> (null byte) là quy ước của Rollup/Rolldown, mang nghĩa "internal id — đừng resolve
+ra file, đừng lộ trong sourcemap." Transform middleware thậm chí có một chỗ swap placeholder cho nó
+(<code>server/middlewares/transform.ts</code> <code>unwrapId</code>), vì một <code>\0</code> không sống sót qua một URL được. Dùng nó cho
+mọi virtual id.</p>
+</div>
+<hr />
+<h2 id="84-lab-8a-dung-plugin-xem-no-resolve">8.4 Lab 8a — dựng plugin, xem nó resolve</h2>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">bash</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>labs/vite-hello
+<span class="c1"># add plugins/build-info.ts (above), wire it in vite.config.ts, import it in main.ts</span>
+<span class="nv">DEBUG</span><span class="o">=</span>vite:resolve,vite:load<span class="w"> </span>pnpm<span class="w"> </span>dev
+<span class="c1"># load the page, watch the terminal, then run: pnpm build</span>
+</code></pre></div></figure>
+
+<div class="callout lab"><span class="ic">🧪</span>
+<p> <strong>Record in <code>labs/lab8-capstone.md</code>:</strong> các dòng <code>vite:resolve</code>/<code>vite:load</code> cho <code>virtual:build-info</code>,
+và giá trị <code>buildMode</code> mà console log ra ở dev so với sau <code>pnpm build &amp;&amp; pnpm preview</code>. Kỳ vọng: ở dev,
+<code>buildMode === 'development'</code>; trong một bundle đã build+preview, <code>'production'</code> — chứng minh hook
+<code>configResolved</code> của bạn đã thấy command lật cờ từ §6.2, và cùng một plugin đó chạy ở cả dev server lẫn
+Rolldown build. Bạn đã tận dụng Ch 2, 3, và 6 chỉ trong mười lăm dòng.</p>
+</div>
+<hr />
+<h2 id="85-oc-mot-pr-that-ma-khong-can-tro-giup">8.5 Đọc một PR thật mà không cần trợ giúp</h2>
+<p>Bài kiểm tra literacy cuối cùng: mở một Vite PR đã merge và hiểu nó mà không cần ai giúp. Một phương pháp
+lặp lại được:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">bash</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="c1"># from the vite clone</span>
+gh<span class="w"> </span>pr<span class="w"> </span>list<span class="w"> </span>--repo<span class="w"> </span>vitejs/vite<span class="w"> </span>--state<span class="w"> </span>merged<span class="w"> </span>--limit<span class="w"> </span><span class="m">20</span>
+gh<span class="w"> </span>pr<span class="w"> </span>view<span class="w"> </span>&lt;number&gt;<span class="w"> </span>--repo<span class="w"> </span>vitejs/vite<span class="w">          </span><span class="c1"># title, description, discussion</span>
+gh<span class="w"> </span>pr<span class="w"> </span>diff<span class="w"> </span>&lt;number&gt;<span class="w"> </span>--repo<span class="w"> </span>vitejs/vite<span class="w">          </span><span class="c1"># the actual change</span>
+</code></pre></div></figure>
+
+<p>Với mỗi PR, trả lời bốn câu hỏi, ánh xạ nó ngược lại về cuốn sách này:</p>
+<ol>
+<li><strong>Layer nào?</strong> Server, plugin container, module graph, optimizer, build, environments? (Bản đồ ở Ch 1.)</li>
+<li><strong>File nào?</strong> Chúng có khớp citation của một chapter không? Mở chúng trong clone.</li>
+<li><strong>Invariant nào đã đổi?</strong> Một cache key mới, một hook order mới, một environment field mới?</li>
+<li><strong>Bạn có đoán được cách fix không?</strong> Với những gì bạn biết, thay đổi đó có "hiển nhiên khi nhìn lại" không?</li>
+</ol>
+<div class="callout info"><span class="ic">🔎</span>
+<p> Những PR đầu tiên nên đọc là những cái đụng vào các file bạn giờ đã nắm cứng: <code>server/transformRequest.ts</code>,
+<code>plugins/importAnalysis.ts</code>, <code>server/hmr.ts</code>, hay bất cứ gì dưới <code>optimizer/</code>. Bạn sẽ thấy diff dễ đọc vì
+bạn đã đọc phần code xung quanh rồi.</p>
+</div>
+<hr />
+<h2 id="86-giu-cho-cap-nhat-re-pin-lai-cuon-sach">8.6 Giữ cho cập nhật: re-pin lại cuốn sách</h2>
+<p>Vite v8 chạy nhanh, còn Rolldown nhanh hơn. Khi bạn re-pin, <strong>line number sẽ trôi</strong> và API có thể dịch chuyển.
+Quy trình re-sync:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">bash</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="c1"># 1) pick the new stable vite-core tag (plain vX.Y.Z, not create-vite@* or plugin tags)</span>
+git<span class="w"> </span>ls-remote<span class="w"> </span>--tags<span class="w"> </span>--refs<span class="w"> </span>https://github.com/vitejs/vite<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>awk<span class="w"> </span><span class="s1">&#39;{print $2}&#39;</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>sed<span class="w"> </span><span class="s1">&#39;s#refs/tags/##&#39;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">&#39;^v[0-9]+\.[0-9]+\.[0-9]+$&#39;</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>sort<span class="w"> </span>-V<span class="w"> </span><span class="p">|</span><span class="w"> </span>tail<span class="w"> </span>-5
+
+<span class="c1"># 2) re-clone at the new tag, verify it&#39;s vite core</span>
+git<span class="w"> </span>clone<span class="w"> </span>--depth<span class="w"> </span><span class="m">1</span><span class="w"> </span>--branch<span class="w"> </span>&lt;newtag&gt;<span class="w"> </span>https://github.com/vitejs/vite<span class="w"> </span>vite-new
+node<span class="w"> </span>-e<span class="w"> </span><span class="s2">&quot;console.log(require(&#39;./vite-new/packages/vite/package.json&#39;).version)&quot;</span>
+
+<span class="c1"># 3) re-verify each citation: do the line numbers still resolve to the named symbol?</span>
+sed<span class="w"> </span>-n<span class="w"> </span><span class="s1">&#39;78p&#39;</span><span class="w"> </span>vite-new/packages/vite/src/node/server/transformRequest.ts<span class="w">   </span><span class="c1"># expect: transformRequest(</span>
+</code></pre></div></figure>
+
+<div class="callout warn"><span class="ic">⚠️</span>
+<p> <strong>Watch for architectural drift, not just line drift.</strong> Giữa các lần pin, kiểm tra cụ thể ba thứ,
+vì chúng là biên giới của v8: (a) bundler vẫn còn là Rolldown, và ở version nào (<code>packages/vite/package.json</code>)?
+(b) optimizer vẫn scan bằng esbuild và bundle bằng Rolldown (§5.2)? (c) <code>ssrLoadModule</code> đã migrate xong
+lên module runner chưa (§7.4)? Nếu bất kỳ cái nào trong số đó đã dịch chuyển, chapter bị ảnh hưởng cần
+nhiều hơn là chỉ bump line-number — hãy đọc lại phần source liên quan.</p>
+<p>🧪 <strong>Record in <code>labs/lab8-capstone.md</code>:</strong> tag stable mới nhất tại thời điểm bạn đọc dòng này, và liệu ba
+invariant ở §8.6 có còn đúng không. Ghi chú đó chính là changelog cá nhân của bạn đối chiếu với cuốn sách.</p>
+</div>
+<hr />
+<h2 id="87-checkpoint">8.7 Checkpoint</h2>
+<ol>
+<li>Kể tên bốn plugin hook bạn đã dùng trong capstone và strategy (first-wins hay fold) của mỗi cái.</li>
+<li>Vì sao một virtual module resolve thành một id có tiền tố <code>\0</code>, và thiếu nó thì cái gì sẽ hỏng?</li>
+<li>Lần theo một request cho <code>virtual:build-info</code> qua <code>transformRequest</code> — bước nào bị bỏ qua, và vì sao?</li>
+<li>Đưa ra bốn câu hỏi bạn tự hỏi khi đọc một Vite PR, và artifact ở Chapter 1 bạn sẽ tra cứu đầu tiên.</li>
+<li>Liệt kê ba architectural invariant cần kiểm tra lại khi re-pin, và vì sao mỗi cái là biên giới của v8.</li>
+</ol>
+<div class="callout note">
+<p>Nếu câu #3 còn lung lay, đọc lại phần trace ở §8.3 song song với §3.3 — virtual module là bài tập sạch sẽ
+nhất có thể của pipeline. Bạn đã đọc hết cuốn sách; thứ tiếp theo cần đọc chính là source.</p>
+</div>
+<hr />
+<h2 class="connect" id="connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</h2>
+<p>Bạn bước vào với khả năng <em>dùng</em> Vite; bạn rời đi với khả năng <em>mở rộng</em> và <em>lý giải</em> về nó. Với <strong>mang</strong>,
+virtual-module là thứ dùng được ngay: một module <code>virtual:registered-apps</code> mà plugin của bạn sinh ra từ
+registry của các micro-app nghĩa là command-K shell của bạn import danh sách app từ một module không tồn tại
+trên disk — được sinh lại khi có thay đổi, hot-reload, type-safe. Đó là một kiến trúc sạch hơn nhiều so với
+một file generated mà bạn phải giữ đồng bộ bằng tay. Với <strong>temlet</strong>, kỹ năng đọc PR chính là thứ giữ cho
+Tauri frontend toolchain khỏi lại trở thành một hộp đen: khi một bản upgrade Vite đổi build output, bạn có
+thể đọc PR, ánh xạ nó về một chapter, và biết được <code>dist/</code> của mình có đổi hay không. Còn quy trình re-pin
+là thói quen giữ cho tất cả những điều này vẫn đúng một năm nữa kể từ giờ. Bài học sâu nhất là cái vượt ra
+ngoài Vite: <em>bạn đọc được bất kỳ tool nào từ source của nó nếu bạn biết các layer, hot path, và các đường
+nối (seam) của nó</em> — đúng là cái tám chapter vừa rồi đã trao cho bạn về Vite.</p>
+<hr />
+<p><em>You've reached the end. Re-read anything shaky against the source, do the labs you skipped, and then go
+read a PR. A RumitX publication · <a href="https://rumitx.com">rumitx.com</a></em></p>
+    <nav class="pager"><a class="prev" href="07-ssr-and-environments.html"><span class="lbl">← Trước</span><span class="ttl">SSR, the Module Runner &amp; the Environment API</span></a><a class="next" href="glossary.html"><span class="lbl">Tiếp →</span><span class="ttl">Glossary</span></a></nav>
+  </article></main>
+  <aside class="toc"><nav><h4>Trong trang này</h4>
+<a class="lvl-2" href="#81-vi-sao-quan-trong">8.1 Vì sao quan trọng</a>
+<a class="lvl-2" href="#82-interface-plugin-mot-lan-nua">8.2 Interface Plugin, một lần nữa</a>
+<a class="lvl-2" href="#83-capstone-plugin-mot-virtual-module">8.3 Capstone plugin — một virtual module</a>
+<a class="lvl-2" href="#84-lab-8a-dung-plugin-xem-no-resolve">8.4 Lab 8a — dựng plugin, xem nó resolve</a>
+<a class="lvl-2" href="#85-oc-mot-pr-that-ma-khong-can-tro-giup">8.5 Đọc một PR thật mà không cần trợ giúp</a>
+<a class="lvl-2" href="#86-giu-cho-cap-nhat-re-pin-lai-cuon-sach">8.6 Giữ cho cập nhật: re-pin lại cuốn sách</a>
+<a class="lvl-2" href="#87-checkpoint">8.7 Checkpoint</a>
+<a class="lvl-2" href="#connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</a>
+</nav></aside>
+</div>
+<footer class="site-foot">
+  <a class="foot-brand" href="https://rumitx.com" target="_blank" rel="noopener"><span class="foot-x">X</span> RumitX</a>
+  Vite Internals Handbook · neo vào <a href="https://github.com/vitejs/vite/tree/v8.0.16" target="_blank" rel="noopener">vitejs/vite</a>
+  @ <code>v8.0.16</code><br>
+  Một ấn phẩm của <a href="https://rumitx.com" target="_blank" rel="noopener">RumitX</a> · Edge AI, human-centric design
+</footer>
+<script src="../assets/app.js"></script>
+</body>
+</html>

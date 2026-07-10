@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 1 — Mental Model &amp; Repo Map · Vite Internals Handbook · RumitX</title>
+<meta name="description" content="Cuốn sách đọc thẳng từ source về internals của Vite — dev server native-ESM cùng transform pipeline theo yêu cầu, module graph, HMR, dependency pre-bundling bằng esbuild, production build bằng Rolldown, và Environment API.">
+<link rel="icon" type="image/svg+xml" href="../assets/brand/logo_x.svg">
+<meta name="author" content="RumitX">
+<meta name="theme-color" content="#0B1E2D">
+<link rel="alternate" hreflang="en" href="../01-mental-model-and-repo-map.html">
+<link rel="alternate" hreflang="vi" href="01-mental-model-and-repo-map.html">
+<link rel="alternate" hreflang="x-default" href="../01-mental-model-and-repo-map.html">
+<link rel="stylesheet" href="../assets/styles.css">
+<link rel="stylesheet" href="../assets/code.css">
+<style>
+.lang-switch{display:inline-flex;align-items:center;gap:.1rem;padding:.15rem;
+  border:1px solid var(--border);border-radius:999px;background:var(--surface);
+  font-family:var(--font-mono);font-size:.7rem;line-height:1;letter-spacing:.04em}
+.lang-switch span,.lang-switch a{padding:.3rem .5rem;border-radius:999px;text-decoration:none}
+.lang-switch span{background:var(--rx-navy,#0B1E2D);color:#fff;font-weight:700}
+.lang-switch a{color:var(--text-faint)}
+.lang-switch a:hover{color:var(--accent);text-decoration:none}
+@media print{.lang-switch{display:none}}
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<header class="header">
+  <button class="icon-btn" id="menu-btn" aria-label="Open navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+  <a class="brand" href="index.html"><span class="mark"><span>X</span></span> Vite Internals Handbook</a>
+  <span class="spacer"></span>
+  <span class="meta-pill">pinned&nbsp;v8.0.16</span>
+  <div class="lang-switch"><a href="../01-mental-model-and-repo-map.html" hreflang="en">EN</a><span aria-current="true">VI</span></div>
+  <button class="icon-btn" id="theme-btn" aria-label="Toggle theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+</header>
+<div class="backdrop"></div>
+<div class="shell">
+  <aside class="rail"><nav>
+<a class="brand-mini" href="index.html"><img src="../assets/brand/logo_x.svg" alt="" width="22" height="22"><span class="bm-name">RumitX</span><span class="bm-pub">Vite Internals Handbook</span></a>
+<h4>Chương</h4>
+<a class="" href="00-environment-and-esm-refresher.html"><span class="num">00</span><span>Environment &amp; TS / ESM / Native-Module Refresher</span></a>
+<a class="active" href="01-mental-model-and-repo-map.html"><span class="num">01</span><span>Mental Model &amp; Repo Map</span></a>
+<a class="" href="02-config-and-the-plugin-container.html"><span class="num">02</span><span>Config Resolution &amp; the Plugin Container</span></a>
+<a class="" href="03-the-dev-server-and-module-graph.html"><span class="num">03</span><span>The Dev Server, Module Graph &amp; Transform Pipeline</span><span class="flag">★</span></a>
+<a class="" href="04-hmr.html"><span class="num">04</span><span>HMR: Boundary Propagation &amp; import.meta.hot</span></a>
+<a class="" href="05-dependency-pre-bundling.html"><span class="num">05</span><span>Dependency Pre-Bundling (the Optimizer)</span></a>
+<a class="" href="06-production-build-rolldown.html"><span class="num">06</span><span>The Production Build (Rolldown)</span></a>
+<a class="" href="07-ssr-and-environments.html"><span class="num">07</span><span>SSR, the Module Runner &amp; the Environment API</span></a>
+<a class="" href="08-capstone-plugin-and-staying-current.html"><span class="num">08</span><span>Capstone: Write a Plugin &amp; Stay Current</span></a>
+<h4>Tham khảo</h4>
+<a class="" href="glossary.html"><span class="num">§</span><span>Glossary &amp; Index</span></a>
+<a href="https://github.com/rumitvn/vite-book" target="_blank" rel="noopener"><span class="num">↗</span><span>GitHub repo</span></a>
+</nav></aside>
+  <main class="content"><article class="article">
+    <div class="crumbs"><a href="index.html">Handbook</a> / Chương 01</div>
+    <h1 id="chapter-1-mental-model-repo-map">Chapter 1 — Mental Model &amp; Repo Map</h1>
+<div class="callout goal">
+<p><strong>Goal:</strong> Dựng tấm bản đồ bạn sẽ dùng để định hướng suốt phần còn lại của cuốn sách — cái <strong>dev-vs-build
+duality</strong> làm nên bản sắc của Vite, layer model đi từ <code>vite</code> CLI xuống tới module graph, chỗ mỗi layer
+nằm trong <code>packages/vite/src/node/</code>, và một <strong>end-to-end trace</strong> thật của một browser request cho
+<code>/src/main.ts</code>. Grounded in <code>vitejs/vite</code> at <strong><code>v8.0.16</code></strong> (<code>f94df87</code>).</p>
+</div>
+<hr />
+<h2 id="11-vi-sao-quan-trong">1.1 Vì sao quan trọng</h2>
+<p>Vite là hai chương trình đội chung một cái tên. Câu lệnh <code>vite</code> bạn chạy lúc development và <code>vite build</code> bạn
+chạy để ra production dùng chung configuration, plugins, và một plugin-container abstraction — nhưng về bản
+chất chúng là hai cỗ máy khác nhau. Dev server <strong>không bao giờ bundle</strong>; nó phục vụ native ESM chưa bundle và
+transform module theo yêu cầu. Build thì <strong>luôn luôn bundle</strong>; nó giao mọi thứ cho Rolldown và cho ra các
+chunk đã tối ưu. Gần như mọi bối rối về Vite ("sao chạy được ở dev mà lại vỡ khi build?") đều bắt nguồn từ
+việc không tách bạch được hai cái này.</p>
+<p>Chương này trao cho bạn cái two-machine mental model, rồi dẫn một request đi xuyên qua dev machine để bạn có
+một cái xương sống cụ thể mà treo Chương 2–5 lên đó.</p>
+<hr />
+<h2 id="12-cai-dev-vs-build-duality">1.2 Cái dev-vs-build duality</h2>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">text</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code>        ┌──────────────────────────── vite (CLI) ────────────────────────────┐
+        │                         resolveConfig()                              │
+        │                    (config.ts — shared by both)                      │
+        └───────────────┬─────────────────────────────────┬───────────────────┘
+                        │                                 │
+            vite dev / serve                       vite build
+                        │                                 │
+                        ▼                                 ▼
+          ┌─────────────────────────┐        ┌──────────────────────────┐
+          │   DEV SERVER             │        │   PRODUCTION BUILD        │
+          │  • no bundling           │        │  • Rolldown bundles all   │
+          │  • native ESM, on-demand │        │  • tree-shake, split      │
+          │  • transformRequest()    │        │  • hashed assets+manifest │
+          │  • module graph + HMR    │        │  • one big graph, once    │
+          │  • pre-bundle deps (esb) │        │  (Ch 6)                   │
+          │  (Ch 3, 4, 5)            │        │                           │
+          └─────────────────────────┘        └──────────────────────────┘
+                        ╲                                 ╱
+                         ╲      shared plugin container   ╱
+                          ╲   (Rollup/Rolldown-compatible)╱
+                           ╲        + Environment API     ╱
+                            ▼          (Ch 2, 7)         ▼
+                       the same plugins run in both worlds
+</code></pre></div></figure>
+
+<p>Cả cái hay lẫn cái nguy hiểm đều nằm ở đường nối: plugin được viết một lần dựa trên một Rollup-compatible hook
+interface, và Vite chạy chúng ở <em>cả hai</em> thế giới. Ở dev, hook fire từng module một khi browser hỏi tới; ở
+build, chúng fire khi Rolldown bò qua graph. Người viết plugin phần lớn chẳng cần quan tâm là bên nào — đó
+chính là mục đích — nhưng hai thế giới có timing khác nhau, và plugin container ở Chương 2 mới là thứ giữ cho
+ảo giác đó đứng vững.</p>
+<div class="callout note"><span class="ic">🧠</span>
+<p> <strong>Mental model:</strong> "dev = một web server transform module một cách lazy; build = một bundler transform
+module một cách eager." Cùng plugin, ngược nhau về scheduling. Khi bạn thấm được đúng một dòng đó, phần lớn
+những hành vi bất ngờ của Vite thôi bất ngờ.</p>
+</div>
+<hr />
+<h2 id="13-layer-model">1.3 Layer model</h2>
+<p>Từ trên xuống dưới, dev request path gồm năm layer. Mỗi layer map tới một directory dưới
+<code>packages/vite/src/node/</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Trách nhiệm</th>
+<th>Nằm trong</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>CLI</strong></td>
+<td>parse argv, chọn dev/build/preview</td>
+<td><code>cli.ts</code></td>
+</tr>
+<tr>
+<td><strong>Config</strong></td>
+<td><code>InlineConfig</code> → <code>ResolvedConfig</code>, order plugins</td>
+<td><code>config.ts</code>, <code>plugins/index.ts</code></td>
+</tr>
+<tr>
+<td><strong>Server</strong></td>
+<td>HTTP middleware, cái dev server object</td>
+<td><code>server/index.ts</code>, <code>server/middlewares/</code></td>
+</tr>
+<tr>
+<td><strong>Pipeline</strong></td>
+<td>resolve → load → transform một module</td>
+<td><code>server/transformRequest.ts</code>, <code>server/pluginContainer.ts</code></td>
+</tr>
+<tr>
+<td><strong>Graph</strong></td>
+<td>nhớ mọi module + các edge của nó, để cache &amp; HMR</td>
+<td><code>server/moduleGraph.ts</code>, <code>server/hmr.ts</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Một vòng dạo nhanh qua source tree để bạn biết mình đang ở đâu (<code>packages/vite/src/node/</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">text</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code>node/
+├── cli.ts                 # the `vite` command
+├── config.ts              # resolveConfig() — Ch 2
+├── build.ts               # vite build → Rolldown — Ch 6
+├── plugin.ts              # the Plugin interface — Ch 8
+├── baseEnvironment.ts     # BaseEnvironment — Ch 7
+├── server/
+│   ├── index.ts           # createServer / _createServer — Ch 3
+│   ├── environment.ts     # DevEnvironment — Ch 3, 7
+│   ├── transformRequest.ts# the transform pipeline — Ch 3 ★
+│   ├── pluginContainer.ts  # the plugin container — Ch 2
+│   ├── moduleGraph.ts     # EnvironmentModuleGraph/Node — Ch 3
+│   ├── mixedModuleGraph.ts# back-compat ModuleGraph facade — Ch 3
+│   ├── hmr.ts             # handleHMRUpdate, propagateUpdate — Ch 4
+│   ├── ws.ts              # WebSocket server — Ch 4
+│   └── middlewares/       # the Connect middleware stack — Ch 3
+├── plugins/
+│   ├── index.ts           # resolvePlugins() — the ordered built-ins — Ch 2
+│   ├── importAnalysis.ts  # the import rewrite — Ch 3 ★
+│   └── …                  # ~30 built-in plugins
+├── optimizer/             # dependency pre-bundling — Ch 5
+└── ssr/                   # ssrTransform, module runner — Ch 7
+</code></pre></div></figure>
+
+<div class="callout info"><span class="ic">📁</span>
+<p> Toàn bộ cây <code>node/</code> cỡ khoảng <strong>55k dòng</strong>. Bạn sẽ không đọc hết đâu. Bạn sẽ đọc kỹ chừng 2,000 dòng —
+những dòng được cite trong cuốn sách này — và bấy nhiêu là đủ để suy luận ra phần còn lại.</p>
+</div>
+<hr />
+<h2 id="14-end-to-end-trace-mot-request-cho-srcmaints">1.4 End-to-end trace — một request cho <code>/src/main.ts</code></h2>
+<p>Đây là xương sống. Browser, sau khi đã load <code>index.html</code>, gặp một <code>&lt;script type="module" src="/src/main.ts"&gt;</code>
+và phát ra <code>GET /src/main.ts</code>. Bám theo nó:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">text</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code>1. GET /src/main.ts
+       │
+2. Connect middleware stack (server/index.ts)
+   …→ cachedTransformMiddleware  (index.ts:960)   ── etag? maybe 304 and stop
+   …→ transformMiddleware        (index.ts:1001)
+       │   (server/middlewares/transform.ts:112)
+3.     environment.transformRequest(&#39;/src/main.ts&#39;)   (transform.ts:257)
+       │   (server/transformRequest.ts:78)
+4.     doTransform()                                   (transformRequest.ts:150)
+       │   • moduleGraph.getModuleByUrl() — cache hit? return it
+       │   • pluginContainer.resolveId(&#39;/src/main.ts&#39;) → id = /abs/src/main.ts
+5.     loadAndTransform()                               (transformRequest.ts:237)
+       │   • pluginContainer.load(id)      → source text   (:269)
+       │   • pluginContainer.transform(code, id)          (:358)
+       │       └─ vite:import-analysis rewrites each import
+       │          (plugins/importAnalysis.ts:264)
+6.     moduleGraph.updateModuleTransformResult(mod, result)  (transformRequest.ts:441)
+       │
+7. send(code, etag, cache headers)                     (transform.ts:263)
+       │
+8. browser runs the module, sees its rewritten imports,
+   issues the next GET for each — back to step 1.
+</code></pre></div></figure>
+
+<p>Hai điều đáng để ý ngay bây giờ, vì chúng còn quay lại nhiều lần:</p>
+<ul>
+<li><strong>Nó đệ quy.</strong> Bước 8 nuôi lại bước 1. Một lần load trang không phải là một request; nó là một <em>cascade</em> các
+  request, mỗi module một cái, browser kéo cái graph ra thành hình từng edge một. Module graph (bước 6) mới là
+  thứ nhớ lại kết quả để request thứ hai cho cùng một module là một cache hit (bước 4) hoặc một 304 (bước 2).</li>
+<li><strong>Cái transform quan trọng nhất là <code>import-analysis</code>.</strong> Đó là plugin rewrite các import ở bước 5 để bước 8
+  có thể fire được. Không có nó, browser sẽ nghẹn ngay ở <code>import 'vue'</code> đúng y như trong §0.4. Nó là bản lề của
+  dev server, và nó có riêng một phần đọc sâu ở Chương 3.</li>
+</ul>
+<div class="callout note"><span class="ic">🧠</span>
+<p> <strong>Mental model:</strong> hình dung dev server như một <strong>lazy graph-builder</strong>. Browser là con crawler; mỗi
+rewritten import là một edge nó chưa đi tới; <code>transformRequest</code> là hàm materialize một node theo yêu cầu rồi
+cache nó lại. Cái "graph" trong "module graph" được dựng bởi các fetch của <em>browser</em>, chứ không phải bởi Vite
+quét file của bạn từ trước. (Production làm ngược lại — Ch 6 — nơi Rolldown mới là kẻ crawl.)</p>
+</div>
+<hr />
+<h2 id="15-lab-1-watch-the-cascade">1.5 Lab 1 — watch the cascade</h2>
+<p>Với <code>labs/vite-hello/</code> đang chạy (<code>pnpm dev</code> từ Ch 0), mở devtools → Network, filter về JS, rồi reload. Sau đó
+sửa <code>src/main.ts</code> để thêm một import của một file local mới rồi save. Nhìn cái Network tab.</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">bash</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>labs/vite-hello<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>pnpm<span class="w"> </span>dev
+<span class="c1"># browser: devtools → Network → JS, reload, then add an import and save</span>
+</code></pre></div></figure>
+
+<div class="callout lab"><span class="ic">🧪</span>
+<p> <strong>Record in <code>labs/lab1-trace.md</code>:</strong> danh sách có thứ tự các module URL được fetch ở lần load đầu, và cái gì
+đổi sau khi bạn thêm import. Expected: ở lần load đầu bạn thấy <code>main.ts</code>, các import của nó, và một request
+<code>/node_modules/.vite/deps/…</code> cho bất kỳ bare import nào; sau khi thêm một local import + save, bạn thấy đúng
+một module mới được fetch (cùng một HMR update qua WebSocket, chứ không phải full reload) — cái cascade nới
+dài ra đúng một node. Đó là bước 8 → bước 1, tận mắt.</p>
+</div>
+<hr />
+<h2 id="16-checkpoint">1.6 Checkpoint</h2>
+<ol>
+<li>Phát biểu cái dev-vs-build duality trong một câu. Hai cỗ máy đó <em>dùng chung</em> những gì?</li>
+<li>Kể tên năm layer của dev request path và directory mỗi cái nằm trong đó.</li>
+<li>Trong trace §1.4, middleware nào có thể short-circuit bằng một 304, và cái nào thật sự transform?</li>
+<li>Vì sao một lần load trang lại là một <em>cascade</em> các request chứ không phải một request duy nhất? Điều gì làm
+   cho request thứ hai cho cùng một module trở nên rẻ?</li>
+<li>Plugin nào rewrite các import, và không có nó thì cái gì sẽ vỡ?</li>
+</ol>
+<div class="callout note">
+<p>Nếu #1 còn mờ, đọc lại §1.2 — đó là khung cho cả cuốn sách. Nếu #4 còn mờ, đọc lại hai bullet "notice" của
+§1.4; cái recursion là ý tưởng quan trọng nhất trong chương này.</p>
+</div>
+<hr />
+<h2 class="connect" id="connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</h2>
+<p>Next.js cho bạn một cỗ máy với hai <em>mode</em> (dev và <code>next build</code>) nhưng giấu đường nối kỹ tới mức bạn không thể
+suy luận về nó — khi một server component hành xử khác đi ở production, bạn chỉ đoán. Vite trao cho bạn cái
+đường nối một cách tường minh: dev và build là những code path khác nhau nhìn thấy được (<code>server/</code> vs
+<code>build.ts</code>) mà <em>dùng chung</em> config và plugin. Với <strong>mang</strong>, đây đúng là cái đòn bẩy bạn muốn: các micro-app của
+bạn cần dev-server speed (lazy, per-module) và production leanness (bundled, split) từ <em>cùng một</em> source, và
+giờ bạn thấy được chính xác chỗ hai thế giới đó rẽ nhánh và chỗ chúng đồng thuận. Với <strong>temlet</strong> dưới Tauri,
+cái trace ở §1.4 <em>chính là</em> thứ chạy sau webview lúc dev — khi bạn debug một cold start chậm ở đó, bạn đang
+debug đúng cái cascade này. Cứ để <code>labs/vite-hello</code> và app thật của bạn cạnh nhau; hình dạng là như nhau.</p>
+<p><strong>Next:</strong> <a href="02-config-and-the-plugin-container.html">Chapter 2 — Config Resolution &amp; the Plugin Container →</a></p>
+    <nav class="pager"><a class="prev" href="00-environment-and-esm-refresher.html"><span class="lbl">← Trước</span><span class="ttl">Environment &amp; TS / ESM / Native-Module Refresher</span></a><a class="next" href="02-config-and-the-plugin-container.html"><span class="lbl">Tiếp →</span><span class="ttl">Config Resolution &amp; the Plugin Container</span></a></nav>
+  </article></main>
+  <aside class="toc"><nav><h4>Trong trang này</h4>
+<a class="lvl-2" href="#11-vi-sao-quan-trong">1.1 Vì sao quan trọng</a>
+<a class="lvl-2" href="#12-cai-dev-vs-build-duality">1.2 Cái dev-vs-build duality</a>
+<a class="lvl-2" href="#13-layer-model">1.3 Layer model</a>
+<a class="lvl-2" href="#14-end-to-end-trace-mot-request-cho-srcmaints">1.4 End-to-end trace — một request cho /src/main.ts</a>
+<a class="lvl-2" href="#15-lab-1-watch-the-cascade">1.5 Lab 1 — watch the cascade</a>
+<a class="lvl-2" href="#16-checkpoint">1.6 Checkpoint</a>
+<a class="lvl-2" href="#connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</a>
+</nav></aside>
+</div>
+<footer class="site-foot">
+  <a class="foot-brand" href="https://rumitx.com" target="_blank" rel="noopener"><span class="foot-x">X</span> RumitX</a>
+  Vite Internals Handbook · neo vào <a href="https://github.com/vitejs/vite/tree/v8.0.16" target="_blank" rel="noopener">vitejs/vite</a>
+  @ <code>v8.0.16</code><br>
+  Một ấn phẩm của <a href="https://rumitx.com" target="_blank" rel="noopener">RumitX</a> · Edge AI, human-centric design
+</footer>
+<script src="../assets/app.js"></script>
+</body>
+</html>

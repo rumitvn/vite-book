@@ -3,13 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Glossary &amp;amp; Source-File Index · Vite Internals Handbook · RumitX</title>
-<meta name="description" content="A from-the-source handbook on Vite internals — the native-ESM dev server, the transform pipeline and module graph, HMR, dependency pre-bundling, the Rolldown production build, and the Environment API.">
+<title>Glossary &amp; Source-File Index · Vite Internals Handbook · RumitX</title>
+<meta name="description" content="A from-the-source handbook on Vite internals — the native-ESM dev server and its on-demand transform pipeline, the module graph, HMR, dependency pre-bundling with esbuild, the Rolldown production build, and the Environment API.">
 <link rel="icon" type="image/svg+xml" href="assets/brand/logo_x.svg">
 <meta name="author" content="RumitX">
 <meta name="theme-color" content="#0B1E2D">
+<link rel="alternate" hreflang="en" href="glossary.html">
+<link rel="alternate" hreflang="vi" href="vi/glossary.html">
+<link rel="alternate" hreflang="x-default" href="glossary.html">
 <link rel="stylesheet" href="assets/styles.css">
 <link rel="stylesheet" href="assets/code.css">
+<style>
+.lang-switch{display:inline-flex;align-items:center;gap:.1rem;padding:.15rem;
+  border:1px solid var(--border);border-radius:999px;background:var(--surface);
+  font-family:var(--font-mono);font-size:.7rem;line-height:1;letter-spacing:.04em}
+.lang-switch span,.lang-switch a{padding:.3rem .5rem;border-radius:999px;text-decoration:none}
+.lang-switch span{background:var(--rx-navy,#0B1E2D);color:#fff;font-weight:700}
+.lang-switch a{color:var(--text-faint)}
+.lang-switch a:hover{color:var(--accent);text-decoration:none}
+@media print{.lang-switch{display:none}}
+</style>
 </head>
 <body>
 <div class="progress" id="progress"></div>
@@ -18,6 +31,7 @@
   <a class="brand" href="index.html"><span class="mark"><span>X</span></span> Vite Internals Handbook</a>
   <span class="spacer"></span>
   <span class="meta-pill">pinned&nbsp;v8.0.16</span>
+  <div class="lang-switch"><span aria-current="true">EN</span><a href="vi/glossary.html" hreflang="vi">VI</a></div>
   <button class="icon-btn" id="theme-btn" aria-label="Toggle theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
 </header>
 <div class="backdrop"></div>
@@ -573,11 +587,11 @@ Re-verify with <code>sed -n "&lt;line&gt;p" &lt;file&gt;</code> after re-pinning
   </article></main>
   <aside class="toc"><nav><h4>On this page</h4>
 <a class="lvl-2" href="#core-concepts">Core concepts</a>
-<a class="lvl-2" href="#config-the-plugin-container">Config &amp;amp; the plugin container</a>
+<a class="lvl-2" href="#config-the-plugin-container">Config &amp; the plugin container</a>
 <a class="lvl-2" href="#the-dev-server-the-flagship">The dev server (the flagship)</a>
 <a class="lvl-2" href="#hmr">HMR</a>
 <a class="lvl-2" href="#dependency-pre-bundling">Dependency pre-bundling</a>
-<a class="lvl-2" href="#build-environments">Build &amp;amp; environments</a>
+<a class="lvl-2" href="#build-environments">Build &amp; environments</a>
 <a class="lvl-2" href="#mechanism-from-the-source-habits">Mechanism / from-the-source habits</a>
 <a class="lvl-2" href="#key-files-source-index">Key files (source index)</a>
 </nav></aside>

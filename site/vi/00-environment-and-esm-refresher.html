@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 0 — Environment &amp; TS / ESM / Native-Module Refresher · Vite Internals Handbook · RumitX</title>
+<meta name="description" content="Cuốn sách đọc thẳng từ source về internals của Vite — dev server native-ESM cùng transform pipeline theo yêu cầu, module graph, HMR, dependency pre-bundling bằng esbuild, production build bằng Rolldown, và Environment API.">
+<link rel="icon" type="image/svg+xml" href="../assets/brand/logo_x.svg">
+<meta name="author" content="RumitX">
+<meta name="theme-color" content="#0B1E2D">
+<link rel="alternate" hreflang="en" href="../00-environment-and-esm-refresher.html">
+<link rel="alternate" hreflang="vi" href="00-environment-and-esm-refresher.html">
+<link rel="alternate" hreflang="x-default" href="../00-environment-and-esm-refresher.html">
+<link rel="stylesheet" href="../assets/styles.css">
+<link rel="stylesheet" href="../assets/code.css">
+<style>
+.lang-switch{display:inline-flex;align-items:center;gap:.1rem;padding:.15rem;
+  border:1px solid var(--border);border-radius:999px;background:var(--surface);
+  font-family:var(--font-mono);font-size:.7rem;line-height:1;letter-spacing:.04em}
+.lang-switch span,.lang-switch a{padding:.3rem .5rem;border-radius:999px;text-decoration:none}
+.lang-switch span{background:var(--rx-navy,#0B1E2D);color:#fff;font-weight:700}
+.lang-switch a{color:var(--text-faint)}
+.lang-switch a:hover{color:var(--accent);text-decoration:none}
+@media print{.lang-switch{display:none}}
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<header class="header">
+  <button class="icon-btn" id="menu-btn" aria-label="Open navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+  <a class="brand" href="index.html"><span class="mark"><span>X</span></span> Vite Internals Handbook</a>
+  <span class="spacer"></span>
+  <span class="meta-pill">pinned&nbsp;v8.0.16</span>
+  <div class="lang-switch"><a href="../00-environment-and-esm-refresher.html" hreflang="en">EN</a><span aria-current="true">VI</span></div>
+  <button class="icon-btn" id="theme-btn" aria-label="Toggle theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+</header>
+<div class="backdrop"></div>
+<div class="shell">
+  <aside class="rail"><nav>
+<a class="brand-mini" href="index.html"><img src="../assets/brand/logo_x.svg" alt="" width="22" height="22"><span class="bm-name">RumitX</span><span class="bm-pub">Vite Internals Handbook</span></a>
+<h4>Chương</h4>
+<a class="active" href="00-environment-and-esm-refresher.html"><span class="num">00</span><span>Environment &amp; TS / ESM / Native-Module Refresher</span></a>
+<a class="" href="01-mental-model-and-repo-map.html"><span class="num">01</span><span>Mental Model &amp; Repo Map</span></a>
+<a class="" href="02-config-and-the-plugin-container.html"><span class="num">02</span><span>Config Resolution &amp; the Plugin Container</span></a>
+<a class="" href="03-the-dev-server-and-module-graph.html"><span class="num">03</span><span>The Dev Server, Module Graph &amp; Transform Pipeline</span><span class="flag">★</span></a>
+<a class="" href="04-hmr.html"><span class="num">04</span><span>HMR: Boundary Propagation &amp; import.meta.hot</span></a>
+<a class="" href="05-dependency-pre-bundling.html"><span class="num">05</span><span>Dependency Pre-Bundling (the Optimizer)</span></a>
+<a class="" href="06-production-build-rolldown.html"><span class="num">06</span><span>The Production Build (Rolldown)</span></a>
+<a class="" href="07-ssr-and-environments.html"><span class="num">07</span><span>SSR, the Module Runner &amp; the Environment API</span></a>
+<a class="" href="08-capstone-plugin-and-staying-current.html"><span class="num">08</span><span>Capstone: Write a Plugin &amp; Stay Current</span></a>
+<h4>Tham khảo</h4>
+<a class="" href="glossary.html"><span class="num">§</span><span>Glossary &amp; Index</span></a>
+<a href="https://github.com/rumitvn/vite-book" target="_blank" rel="noopener"><span class="num">↗</span><span>GitHub repo</span></a>
+</nav></aside>
+  <main class="content"><article class="article">
+    <div class="crumbs"><a href="index.html">Handbook</a> / Chương 00</div>
+    <h1 id="chapter-0-environment-ts-esm-native-module-refresher">Chapter 0 — Environment &amp; TS / ESM / Native-Module Refresher</h1>
+<div class="callout goal">
+<p><strong>Goal:</strong> Có một green build của Vite <em>từ source</em> bằng <strong>pnpm</strong>, dựng một app dùng-một-lần để nghịch,
+và ôn lại hai điều về ngôn ngữ mà phần còn lại của cuốn sách dựa vào: <strong>native ES modules trong browser</strong>
+(và cái điểm duy nhất về chúng buộc Vite phải tồn tại), cùng <strong>TypeScript</strong> shape của một Vite plugin
+và config. Grounded trong <code>vitejs/vite</code> tại <strong><code>v8.0.16</code></strong> (<code>f94df87</code>).</p>
+<p>Chương này là setup và ôn tập. Nếu build của bạn đã green và bạn giải thích được vì sao
+<code>import 'vue'</code> fail trong một browser thuần, cứ lướt tới §0.5 rồi đi tiếp.</p>
+</div>
+<hr />
+<h2 id="01-vi-sao-quan-trong">0.1 Vì sao quan trọng</h2>
+<p>Bạn không thể đọc một codebase mà bạn không build được. Và bạn không thể hiểu Vite mà chưa từng tự tay chạm
+vào vấn đề nó giải quyết — vốn nhỏ và sắc hơn "bundling" nhiều. Nên chương này làm hai việc: nó giúp
+<code>../vite</code> build được ở local (để mọi <code>file:line</code> citation ở các chương sau đều trỏ vào một clone bạn có thể
+<code>git grep</code>), và nó chốt lại đúng cái giới hạn duy nhất của browser mà toàn bộ dev server là một cách né tránh
+nó.</p>
+<div class="callout note"><span class="ic">🧠</span>
+<p> <strong>Mental model:</strong> cả cuốn sách gói gọn trong một câu — <em>browser chạy được ES modules một cách native,
+nhưng chỉ khi mọi import specifier là một URL thật.</em> Dev server của Vite tồn tại để biến điều đó thành đúng
+cho code vốn không được viết theo kiểu đó. Nhớ lấy câu này; mọi thứ khác chỉ là chi tiết.</p>
+</div>
+<hr />
+<h2 id="02-bo-toolchain">0.2 Bộ toolchain</h2>
+<p>Vite v8 là một pnpm monorepo. Hai fact về version lấy thẳng từ repo root:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">json</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="c1">// package.json (repo root)</span>
+<span class="nt">&quot;packageManager&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pnpm@10.34.1&quot;</span><span class="p">,</span>
+<span class="nt">&quot;engines&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">&quot;node&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;^20.19.0 || &gt;=22.12.0&quot;</span><span class="w"> </span><span class="p">}</span>
+</code></pre></div></figure>
+
+<p>Vậy nên: <strong>Node 20.19+ hoặc 22.12+</strong>, và <strong>pnpm</strong> (qua Corepack). Package mà ta nghiên cứu nằm ở
+<code>packages/vite/</code>, và bản thân nó cũng được build bằng tooling họ hàng với Vite — cái <code>build</code> script của nó
+(<code>packages/vite/package.json</code>) là <code>build-bundle &amp;&amp; build-types</code>, và các runtime dependency của nó đã kể sẵn
+câu chuyện v8:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">json</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="c1">// packages/vite/package.json (dependencies, abridged)</span>
+<span class="nt">&quot;esbuild&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;^0.28.0&quot;</span><span class="p">,</span><span class="w">     </span><span class="c1">// still used — the dependency *scanner* (Ch 5)</span>
+<span class="nt">&quot;rolldown&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;1.0.3&quot;</span><span class="w">       </span><span class="c1">// the bundler — dev pre-bundle AND production build (Ch 5, 6)</span>
+</code></pre></div></figure>
+
+<div class="callout info"><span class="ic">📌</span>
+<p> Hai bundler, hai việc. <strong>esbuild</strong> scan source của bạn để phát hiện dependencies; <strong>Rolldown</strong> (Rust,
+hậu duệ tinh thần của Rollup) làm phần bundling thực sự — cả cho dev pre-bundling lẫn production build.
+Vite 8 là mốc mà Rolldown trở thành bundler. Nhớ điều này: bạn sẽ gặp những source comment <em>vẫn còn ghi
+"esbuild"</em> ở chỗ mà code giờ đã gọi Rolldown (ta sẽ đánh dấu chúng ở Ch 5).</p>
+</div>
+<hr />
+<h2 id="03-lab-0a-a-green-build-of-vite-from-source">0.3 Lab 0a — a green build of Vite from source</h2>
+<p>Lấy bản clone đã pin (nếu bạn chưa có — cuốn sách giả định <code>../vite</code> nằm cạnh <code>vite-book/</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">bash</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="c1"># from the directory that contains vite-book/</span>
+git<span class="w"> </span>clone<span class="w"> </span>--depth<span class="w"> </span><span class="m">1</span><span class="w"> </span>--branch<span class="w"> </span>v8.0.16<span class="w"> </span>https://github.com/vitejs/vite
+<span class="nb">cd</span><span class="w"> </span>vite
+git<span class="w"> </span>rev-parse<span class="w"> </span>--short<span class="w"> </span>HEAD<span class="w">        </span><span class="c1"># expect: f94df87</span>
+</code></pre></div></figure>
+
+<p>Bật pnpm và chỉ build package <code>vite</code> (bạn <strong>không</strong> cần build cả monorepo để đọc nó):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">bash</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code>corepack<span class="w"> </span><span class="nb">enable</span><span class="w">                   </span><span class="c1"># makes the pinned pnpm available</span>
+pnpm<span class="w"> </span>install<span class="w">                      </span><span class="c1"># install workspace deps (a few minutes)</span>
+pnpm<span class="w"> </span>--filter<span class="w"> </span>vite<span class="w"> </span>build<span class="w">          </span><span class="c1"># build-bundle + build-types for packages/vite</span>
+</code></pre></div></figure>
+
+<div class="callout lab"><span class="ic">🧪</span>
+<p> <strong>Record in <code>labs/lab0-build.md</code>:</strong> short SHA (<code>f94df87</code>) và việc <code>pnpm --filter vite build</code> có exit 0
+hay không. Expected: <code>packages/vite/dist/</code> giờ đã tồn tại. Bạn không cần cái <code>dist/</code> này để <em>đọc</em> source —
+nhưng một green build chứng minh version Node/pnpm của bạn khớp với pin, để các lab sau chạy đúng.</p>
+<p>⚠️ Bạn sẽ <strong>không</strong> <code>pnpm build</code> cả monorepo chỉ để citation — nặng và không cần thiết. Cuốn sách cite
+<code>packages/vite/src/**</code>, và bạn đọc trực tiếp phần đó. Cái build ở trên chỉ là một lần kiểm tra cho chắc.</p>
+</div>
+<hr />
+<h2 id="04-cai-fact-ve-browser-khien-vite-tro-nen-can-thiet">0.4 Cái fact về browser khiến Vite trở nên cần thiết</h2>
+<p>Mở một thư mục nháp và tạo đúng một HTML file dùng native modules — không Vite, không bundler:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">html</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="cm">&lt;!-- raw-esm/index.html --&gt;</span>
+<span class="cp">&lt;!doctype html&gt;</span>
+<span class="p">&lt;</span><span class="nt">script</span> <span class="na">type</span><span class="o">=</span><span class="s">&quot;module&quot;</span><span class="p">&gt;</span>
+<span class="w">  </span><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">createApp</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s1">&#39;vue&#39;</span><span class="w">   </span><span class="c1">// a *bare* specifier</span>
+<span class="w">  </span><span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="nx">createApp</span><span class="p">)</span>
+<span class="p">&lt;/</span><span class="nt">script</span><span class="p">&gt;</span>
+</code></pre></div></figure>
+
+<p>Serve nó bằng bất kỳ static server nào (<code>npx serve raw-esm</code>) rồi mở lên. Browser ném ra:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">text</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code>Uncaught TypeError: Failed to resolve module specifier &quot;vue&quot;.
+Relative references must start with either &quot;/&quot;, &quot;./&quot;, or &quot;../&quot;.
+</code></pre></div></figure>
+
+<p>Đó là toàn bộ vấn đề gói trong một error. Native ESM loader của browser sẽ vui vẻ fetch
+<code>import './foo.js'</code> hay <code>import '/src/main.js'</code> — đó là các URL. Nhưng <code>import 'vue'</code> là một <strong>bare specifier</strong>,
+và browser không hề biết <code>vue</code> nằm ở đâu. Node giải chuyện này bằng filesystem resolution; browser thì cố ý
+không làm vậy.</p>
+<p>Giờ đổi import thành một path thật, và nó chạy:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">html</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="p">&lt;</span><span class="nt">script</span> <span class="na">type</span><span class="o">=</span><span class="s">&quot;module&quot;</span><span class="p">&gt;</span>
+<span class="w">  </span><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">createApp</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s1">&#39;/node_modules/.vite/deps/vue.js&#39;</span><span class="w">  </span><span class="c1">// a real URL</span>
+<span class="p">&lt;/</span><span class="nt">script</span><span class="p">&gt;</span>
+</code></pre></div></figure>
+
+<div class="callout note"><span class="ic">🧠</span>
+<p> <strong>Mental model:</strong> về bản chất, dev server của Vite là <strong>một thứ rewrite <code>import 'vue'</code> thành
+<code>import '/node_modules/.vite/deps/vue.js?v=hash'</code> on the fly</strong> — và pre-build sẵn file đó để nó tồn tại.
+Plugin import-analysis (Ch 3) làm phần rewrite; optimizer (Ch 5) build ra file. Hai phần ba cuốn sách này
+là phần khai triển của đúng một câu đó.</p>
+</div>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">text</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code>  what you write            what the browser needs        who fixes it
+  ───────────────           ────────────────────────      ─────────────
+  import &#39;vue&#39;        ──►    import &#39;/…/.vite/deps/vue.js&#39;  import-analysis (Ch 3)
+  import &#39;./App.vue&#39;  ──►    import &#39;./App.vue?t=…&#39; + a     transformRequest (Ch 3)
+                            response the browser can run    + plugins (Ch 2)
+  (the vue.js file)   ──►    must actually exist on disk     optimizer (Ch 5)
+</code></pre></div></figure>
+
+<hr />
+<h2 id="05-on-typescript-hai-shape-ban-se-oc-o-khap-noi">0.5 Ôn TypeScript — hai shape bạn sẽ đọc ở khắp nơi</h2>
+<p>Bạn không cần trò type-level cao siêu cho cuốn sách này (Vite dựa vào conditional types ít hơn nhiều so với,
+ví dụ, Hono). Bạn cần thành thạo đúng hai object shape, vì chúng lặp lại trên gần như mọi trang.</p>
+<p><strong>The plugin.</strong> Một Vite plugin là một object với các <em>hook</em> optional. Type <code>Plugin</code> của Vite extends type
+plugin của Rolldown (<code>packages/vite/src/node/plugin.ts:101</code>), rồi thêm các hook riêng của Vite như <code>transform</code>,
+<code>configResolved</code>, <code>configureServer</code>, và <code>applyToEnvironment</code>:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="kd">interface</span><span class="w"> </span><span class="nx">Plugin</span><span class="o">&lt;</span><span class="nx">A</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">any</span><span class="o">&gt;</span><span class="w"> </span><span class="k">extends</span><span class="w"> </span><span class="nx">RolldownPlugin</span><span class="o">&lt;</span><span class="nx">A</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="cm">/* … vite extras … */</span><span class="w"> </span><span class="p">}</span>
+</code></pre></div></figure>
+
+<p>Bạn sẽ đọc hàng trăm cái như thế. Ba hook quan trọng nhất cho dev server là bộ ba universal tương thích
+Rollup:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="kd">const</span><span class="w"> </span><span class="nx">myPlugin</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;demo&#39;</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">resolveId</span><span class="p">(</span><span class="nx">id</span><span class="p">,</span><span class="w"> </span><span class="nx">importer</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="cm">/* turn a specifier into an id (or null) */</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="nx">load</span><span class="p">(</span><span class="nx">id</span><span class="p">)</span><span class="w">                </span><span class="p">{</span><span class="w"> </span><span class="cm">/* turn an id into source code (or null)   */</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="nx">transform</span><span class="p">(</span><span class="nx">code</span><span class="p">,</span><span class="w"> </span><span class="nx">id</span><span class="p">)</span><span class="w">     </span><span class="p">{</span><span class="w"> </span><span class="cm">/* rewrite source code (or return null)    */</span><span class="w"> </span><span class="p">},</span>
+<span class="p">}</span>
+</code></pre></div></figure>
+
+<p><code>resolveId → load → transform</code> là xương sống của Chapter 3. Thuộc lòng cái thứ tự này.</p>
+<p><strong>The config.</strong> File <code>vite.config.ts</code> của bạn export ra một <code>InlineConfig</code>. Vite normalize nó thành một
+<code>ResolvedConfig</code> đã resolve đầy đủ (Ch 2). Khác biệt là quan trọng: user config thì thưa và đầy kiểu "có thể
+là một function, có thể là một string"; resolved config thì dày và đoán được. Khi source code đọc <code>config.root</code>
+hay <code>config.plugins</code>, nó đang đọc cái shape <em>đã resolve</em>.</p>
+<div class="callout tip"><span class="ic">💡</span>
+<p> <strong>Tip:</strong> khi bạn mở một Vite source file và thấy <code>config: ResolvedConfig</code>, đó là object sau <code>resolveConfig</code>
+— defaults đã điền, plugins đã sắp thứ tự, paths đã absolute. Khi bạn thấy <code>InlineConfig</code>, đó là raw user
+input. Phép biến đổi giữa hai bên là <code>resolveConfig</code> (<code>config.ts:1379</code>), tiết mục chính của Chapter 2.</p>
+</div>
+<hr />
+<h2 id="06-lab-0b-a-real-vite-project-to-poke-at">0.6 Lab 0b — a real Vite project to poke at</h2>
+<p>Cuốn sách kèm sẵn một artifact tối giản ở <code>labs/vite-hello/</code>. Tạo nó (hoặc copy từ đó) rồi chạy:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">bash</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code>pnpm<span class="w"> </span>create<span class="w"> </span>vite@latest<span class="w"> </span>vite-hello<span class="w"> </span>--<span class="w"> </span>--template<span class="w"> </span>vanilla-ts
+<span class="nb">cd</span><span class="w"> </span>vite-hello<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>pnpm<span class="w"> </span>install
+pnpm<span class="w"> </span>dev<span class="w">                       </span><span class="c1"># vite dev server — note the startup time</span>
+</code></pre></div></figure>
+
+<p>Mở URL được in ra, rồi mở tab <strong>Network</strong> trong browser devtools và reload. Bạn sẽ thấy một thứ rất lộ:
+browser fetch <code>main.ts</code>, rồi <code>counter.ts</code>, rồi <code>style.css</code>, rồi một request tới thứ gì đó dưới
+<code>/node_modules/.vite/deps/</code>. <strong>Mỗi module là một request riêng.</strong> Chẳng có gì được bundle cả.</p>
+<div class="callout lab"><span class="ic">🧪</span>
+<p> <strong>Record in <code>labs/lab0-build.md</code>:</strong> thời gian startup của dev server và vài module URL đầu tiên từ tab
+Network. Expected: startup dưới một giây kể cả cold start, và bạn thấy từng module <code>.ts</code> được fetch tách
+riêng — chính là cái native-ESM dev server từ §0.4, đang chạy trực tiếp. Cứ để tab đó mở; Chapter 3 sẽ
+giải thích từng cái request đó.</p>
+</div>
+<hr />
+<h2 id="07-checkpoint">0.7 Checkpoint</h2>
+<ol>
+<li>Repo đã pin đòi hỏi version Node và package-manager nào, và điều đó được khai báo ở đâu?</li>
+<li>Trong một câu, <em>bare specifier</em> là gì và vì sao một browser thuần từ chối nó?</li>
+<li>Kể tên hai bundler mà Vite v8 ship kèm và việc riêng của mỗi cái.</li>
+<li>Đọc thuộc lòng thứ tự hook <code>resolveId → load → transform</code>. Cái nào tạo ra source text?</li>
+<li>Khác biệt giữa <code>InlineConfig</code> và <code>ResolvedConfig</code> là gì, và function nào chuyển cái này thành cái kia?</li>
+</ol>
+<div class="callout note">
+<p>Nếu câu #2 còn mờ, đọc lại §0.4 — nó là hạt giống của cả cuốn sách. Nếu #3 hoặc #5 còn mờ, bạn sẽ gặp lại
+cả hai lần lượt ở Chapter 5 và Chapter 2; ghi chú lại rồi đi tiếp.</p>
+</div>
+<hr />
+<h2 class="connect" id="connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</h2>
+<p>Bạn đã thấm vấn đề của §0.4 mà chưa gọi tên nó. Trong <strong>temlet</strong>, khi bạn rời Next.js, <em>một cái gì đó</em> phải
+tiếp tục biến <code>import</code> của một component thành thứ mà browser hay một Tauri webview có thể load — Next làm
+điều đó một cách vô hình bằng compiler riêng của nó; dưới Tauri, cái "một cái gì đó" ấy chính là Vite. Trong
+<strong>mang</strong>, lý do cái command-K shell của bạn boot tức thì trong dev — kể cả khi đã đăng ký cả tá micro-app —
+chính xác là vì Vite <em>không bundle chúng</em> để khởi động: nó serve từng module theo yêu cầu và chỉ động tới
+những module mà view hiện tại thực sự import. Cái "instant dev server" mà bạn vẫn tận hưởng không phải là một
+tối ưu tốc độ gắn thêm lên một bundler; nó là một <em>kiến trúc khác</em> mà phần còn lại của cuốn sách sẽ tháo tung
+ra. Đến cuối sách bạn sẽ nhìn được cold-start trace của mang và nói chính xác request nào chạm vào
+<code>transformRequest</code> và request nào chạm vào cache deps đã pre-bundle.</p>
+<p><strong>Next:</strong> <a href="01-mental-model-and-repo-map.html">Chapter 1 — Mental Model &amp; Repo Map →</a></p>
+    <nav class="pager"><a class="prev" href="index.html"><span class="lbl">← Trước</span><span class="ttl">Handbook</span></a><a class="next" href="01-mental-model-and-repo-map.html"><span class="lbl">Tiếp →</span><span class="ttl">Mental Model &amp; Repo Map</span></a></nav>
+  </article></main>
+  <aside class="toc"><nav><h4>Trong trang này</h4>
+<a class="lvl-2" href="#01-vi-sao-quan-trong">0.1 Vì sao quan trọng</a>
+<a class="lvl-2" href="#02-bo-toolchain">0.2 Bộ toolchain</a>
+<a class="lvl-2" href="#03-lab-0a-a-green-build-of-vite-from-source">0.3 Lab 0a — a green build of Vite from source</a>
+<a class="lvl-2" href="#04-cai-fact-ve-browser-khien-vite-tro-nen-can-thiet">0.4 Cái fact về browser khiến Vite trở nên cần thiết</a>
+<a class="lvl-2" href="#05-on-typescript-hai-shape-ban-se-oc-o-khap-noi">0.5 Ôn TypeScript — hai shape bạn sẽ đọc ở khắp nơi</a>
+<a class="lvl-2" href="#06-lab-0b-a-real-vite-project-to-poke-at">0.6 Lab 0b — a real Vite project to poke at</a>
+<a class="lvl-2" href="#07-checkpoint">0.7 Checkpoint</a>
+<a class="lvl-2" href="#connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</a>
+</nav></aside>
+</div>
+<footer class="site-foot">
+  <a class="foot-brand" href="https://rumitx.com" target="_blank" rel="noopener"><span class="foot-x">X</span> RumitX</a>
+  Vite Internals Handbook · neo vào <a href="https://github.com/vitejs/vite/tree/v8.0.16" target="_blank" rel="noopener">vitejs/vite</a>
+  @ <code>v8.0.16</code><br>
+  Một ấn phẩm của <a href="https://rumitx.com" target="_blank" rel="noopener">RumitX</a> · Edge AI, human-centric design
+</footer>
+<script src="../assets/app.js"></script>
+</body>
+</html>

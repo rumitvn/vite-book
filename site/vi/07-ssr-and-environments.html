@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 7 — SSR, the Module Runner &amp; the Environment API · Vite Internals Handbook · RumitX</title>
+<meta name="description" content="Cuốn sách đọc thẳng từ source về internals của Vite — dev server native-ESM cùng transform pipeline theo yêu cầu, module graph, HMR, dependency pre-bundling bằng esbuild, production build bằng Rolldown, và Environment API.">
+<link rel="icon" type="image/svg+xml" href="../assets/brand/logo_x.svg">
+<meta name="author" content="RumitX">
+<meta name="theme-color" content="#0B1E2D">
+<link rel="alternate" hreflang="en" href="../07-ssr-and-environments.html">
+<link rel="alternate" hreflang="vi" href="07-ssr-and-environments.html">
+<link rel="alternate" hreflang="x-default" href="../07-ssr-and-environments.html">
+<link rel="stylesheet" href="../assets/styles.css">
+<link rel="stylesheet" href="../assets/code.css">
+<style>
+.lang-switch{display:inline-flex;align-items:center;gap:.1rem;padding:.15rem;
+  border:1px solid var(--border);border-radius:999px;background:var(--surface);
+  font-family:var(--font-mono);font-size:.7rem;line-height:1;letter-spacing:.04em}
+.lang-switch span,.lang-switch a{padding:.3rem .5rem;border-radius:999px;text-decoration:none}
+.lang-switch span{background:var(--rx-navy,#0B1E2D);color:#fff;font-weight:700}
+.lang-switch a{color:var(--text-faint)}
+.lang-switch a:hover{color:var(--accent);text-decoration:none}
+@media print{.lang-switch{display:none}}
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<header class="header">
+  <button class="icon-btn" id="menu-btn" aria-label="Open navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+  <a class="brand" href="index.html"><span class="mark"><span>X</span></span> Vite Internals Handbook</a>
+  <span class="spacer"></span>
+  <span class="meta-pill">pinned&nbsp;v8.0.16</span>
+  <div class="lang-switch"><a href="../07-ssr-and-environments.html" hreflang="en">EN</a><span aria-current="true">VI</span></div>
+  <button class="icon-btn" id="theme-btn" aria-label="Toggle theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+</header>
+<div class="backdrop"></div>
+<div class="shell">
+  <aside class="rail"><nav>
+<a class="brand-mini" href="index.html"><img src="../assets/brand/logo_x.svg" alt="" width="22" height="22"><span class="bm-name">RumitX</span><span class="bm-pub">Vite Internals Handbook</span></a>
+<h4>Chương</h4>
+<a class="" href="00-environment-and-esm-refresher.html"><span class="num">00</span><span>Environment &amp; TS / ESM / Native-Module Refresher</span></a>
+<a class="" href="01-mental-model-and-repo-map.html"><span class="num">01</span><span>Mental Model &amp; Repo Map</span></a>
+<a class="" href="02-config-and-the-plugin-container.html"><span class="num">02</span><span>Config Resolution &amp; the Plugin Container</span></a>
+<a class="" href="03-the-dev-server-and-module-graph.html"><span class="num">03</span><span>The Dev Server, Module Graph &amp; Transform Pipeline</span><span class="flag">★</span></a>
+<a class="" href="04-hmr.html"><span class="num">04</span><span>HMR: Boundary Propagation &amp; import.meta.hot</span></a>
+<a class="" href="05-dependency-pre-bundling.html"><span class="num">05</span><span>Dependency Pre-Bundling (the Optimizer)</span></a>
+<a class="" href="06-production-build-rolldown.html"><span class="num">06</span><span>The Production Build (Rolldown)</span></a>
+<a class="active" href="07-ssr-and-environments.html"><span class="num">07</span><span>SSR, the Module Runner &amp; the Environment API</span></a>
+<a class="" href="08-capstone-plugin-and-staying-current.html"><span class="num">08</span><span>Capstone: Write a Plugin &amp; Stay Current</span></a>
+<h4>Tham khảo</h4>
+<a class="" href="glossary.html"><span class="num">§</span><span>Glossary &amp; Index</span></a>
+<a href="https://github.com/rumitvn/vite-book" target="_blank" rel="noopener"><span class="num">↗</span><span>GitHub repo</span></a>
+</nav></aside>
+  <main class="content"><article class="article">
+    <div class="crumbs"><a href="index.html">Handbook</a> / Chương 07</div>
+    <h1 id="chapter-7-ssr-the-module-runner-the-environment-api">Chapter 7 — SSR, the Module Runner &amp; the Environment API</h1>
+<div class="callout goal">
+<p><strong>Goal:</strong> Hiểu cách cùng một module pipeline chạy code của bạn <em>trên server</em>, và cái tổng quát hoá ở v8
+khiến điều đó trở thành first-class. Ta đọc <code>ssrTransform</code> (dạng mà module biến thành để chạy được bên
+ngoài browser), <strong>module runner</strong> thực thi chúng, và <strong>Environment API</strong> — cách đóng khung lại "client vs
+SSR" thành những environment có tên, tự chứa, mỗi cái có module graph, plugin container và optimizer
+riêng. Grounded trong <code>vitejs/vite</code> tại <strong><code>v8.0.16</code></strong> (<code>f94df87</code>).</p>
+</div>
+<hr />
+<h2 id="71-vi-sao-quan-trong">7.1 Vì sao quan trọng</h2>
+<p>Server-side rendering nhìn thì có vẻ là một tính năng hoàn toàn khác — nhưng trong Vite nó <em>chính là cùng
+một dev pipeline, chỉ hướng vào một runtime khác</em>. <code>App.tsx</code> của bạn vẫn đi qua <code>resolveId → load →
+transform</code>; nó chỉ nhận thêm một transform cuối làm cho nó chạy được trong Node thay vì browser, và nó được
+một runner thực thi thay vì <code>&lt;script&gt;</code> fetch về. Nhìn SSR như "dev server, trừ đi browser" chính là chìa
+khoá — và đó đúng là mental model mà Environment API mã hoá lại, khi nói: không có "client" nào được ưu
+tiên cả; chỉ có các <em>environment</em>, và client với server là hai trong số đó.</p>
+<p>Đây là chương hướng về tương lai nhất. Environment API (mới ở nhánh v6→v8) là cách Vite dự định phục vụ
+React Server Components, edge runtime, và Cloudflare Workers — mỗi thứ là một environment riêng với graph
+riêng. Nó cũng là cách diễn đạt gọn gàng nhất cái tổng quát hoá web→native mà bạn từng sống qua.</p>
+<hr />
+<h2 id="72-bai-toan-code-chay-ma-khong-co-browser">7.2 Bài toán: code chạy mà không có browser</h2>
+<p>Trong browser, một module đã transform là ESM được runtime fetch về rồi evaluate. Trên server bạn muốn
+<em>import</em> module của mình vào một Node process, render ra HTML, và — quan trọng nhất — bắt được code thay đổi
+mà không phải restart process. Từ đó nảy ra hai nhu cầu:</p>
+<ol>
+<li><strong>Một dạng chạy được.</strong> Các import của module phải bị chặn lại để runner resolve chúng qua graph của Vite
+   (và áp dụng HMR), thay vì để loader riêng của Node xử lý.</li>
+<li><strong>Một executor có cache.</strong> Cái gì đó nhận dạng chạy được ấy, evaluate nó trong một server context, cache
+   các module instance, và re-evaluate khi có thay đổi.</li>
+</ol>
+<p>Vite gọi hai thứ này là <code>ssrTransform</code> và <strong>module runner</strong>.</p>
+<hr />
+<h2 id="73-ssrtransform-dang-chay-uoc">7.3 <code>ssrTransform</code>: dạng chạy được</h2>
+<p>Khi <code>config.dev.moduleRunnerTransform</code> của một environment được set, <code>loadAndTransform</code> định tuyến output
+của nó qua <code>ssrTransform</code> (bạn đã thấy nhánh này trong chương flagship — <code>transformRequest.ts:424</code>). Bản thân
+hàm là <code>ssrTransform</code> (<code>packages/vite/src/node/ssr/ssrTransform.ts:33</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">ssrTransform</span><span class="p">(</span>
+<span class="w">  </span><span class="nx">code</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">inMap</span><span class="o">:</span><span class="w"> </span><span class="kt">SourceMap</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">mappings</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;&#39;</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">url</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">originalCode</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="p">,</span>
+<span class="w">  </span><span class="c1">// …</span>
+<span class="p">)</span>
+</code></pre></div></figure>
+
+<p>Nó viết lại cú pháp ESM <code>import</code>/<code>export</code> thành các lời gọi vào một runtime được inject vào — đại khái,
+<code>import { x } from 'y'</code> biến thành một lời gọi <code>__vite_ssr_import__('y')</code>, còn export biến thành phép gán vào
+<code>__vite_ssr_exports__</code>. Kết quả là code <em>không</em> phụ thuộc vào native ESM loader của host: mỗi import là một
+lời gọi hàm mà runner kiểm soát. Chính sự kiểm soát đó cho phép runner resolve qua plugin pipeline của Vite
+và invalidate module cho HMR.</p>
+<div class="callout note"><span class="ic">🧠</span>
+<p> <strong>Mental model:</strong> <code>import-analysis</code> (§3.5) viết lại import thành <em>URL</em> để browser fetch; <code>ssrTransform</code>
+viết lại import thành <em>lời gọi hàm</em> để runner resolve. Cùng mục tiêu — "chặn các import lại" — hai đích
+khác nhau. Browser là một runner chạy bằng fetch; module runner là một runner chạy bằng lời gọi hàm.</p>
+</div>
+<hr />
+<h2 id="74-module-runner-thuc-thi-tren-server">7.4 Module runner: thực thi trên server</h2>
+<p>Runner được tạo bởi <code>createServerModuleRunner</code>
+(<code>packages/vite/src/node/ssr/runtime/serverModuleRunner.ts:143</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">createServerModuleRunner</span><span class="p">(</span>
+<span class="w">  </span><span class="nx">environment</span><span class="o">:</span><span class="w"> </span><span class="kt">DevEnvironment</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">options</span><span class="o">:</span><span class="w"> </span><span class="kt">ServerModuleRunnerOptions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{},</span>
+<span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="nx">ModuleRunner</span>
+</code></pre></div></figure>
+
+<p>Đưa cho nó một entry, nó hỏi <code>transformRequest</code> của environment để lấy code đã transform (dạng ssr),
+evaluate trong một scope được kiểm soát nơi <code>__vite_ssr_import__</code> resolve từng dependency ngược lại qua
+runner (đệ quy transform và cache chúng), rồi trả về export của module. Vì nó sở hữu module cache, một cú
+HMR invalidation (Ch 4) chỉ đơn giản là bỏ một module khỏi cache đó, nên lần truy cập kế tiếp sẽ re-evaluate
+bản mới — hot reload phía server mà không phải restart process.</p>
+<div class="callout tip"><span class="ic">💡</span>
+<p> <strong>Tip:</strong> cái API <code>ssrLoadModule</code> cũ hơn mà bạn có thể đã gặp trong tutorial đang được diễn đạt lại trên
+nền runner này — comment trên các field của module node (<code>moduleGraph.ts:38</code>) nói thẳng rằng field legacy
+<code>ssrModule</code>/<code>ssrError</code> "are no longer needed… once <code>ssrLoadModule</code> is re-implemented on top of the new
+APIs, we can delete these." Bạn đang đọc codebase ngay giữa một cuộc migration; module runner là tương
+lai, <code>ssrLoadModule</code> là quá khứ.</p>
+</div>
+<hr />
+<h2 id="75-environment-api-khong-co-client-chi-co-cac-environment">7.5 Environment API: không có "client", chỉ có các environment</h2>
+<p>Đây là cách v8 đóng khung lại. Mọi thứ trong Chương 3–5 — module graph, plugin container, deps optimizer,
+HMR channel — không gắn vào "server" mà gắn vào một <strong><code>DevEnvironment</code></strong>
+(<code>packages/vite/src/node/server/environment.ts:54</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="kd">class</span><span class="w"> </span><span class="nx">DevEnvironment</span><span class="w"> </span><span class="k">extends</span><span class="w"> </span><span class="nx">BaseEnvironment</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kr">module</span><span class="nx">Graph</span><span class="o">:</span><span class="w"> </span><span class="nx">EnvironmentModuleGraph</span><span class="w">        </span><span class="c1">// its own graph</span>
+<span class="w">  </span><span class="nx">depsOptimizer?</span><span class="o">:</span><span class="w"> </span><span class="kt">DepsOptimizer</span><span class="w">              </span><span class="c1">// its own optimizer</span>
+<span class="w">  </span><span class="nx">get</span><span class="w"> </span><span class="nx">pluginContainer</span><span class="p">()</span><span class="o">:</span><span class="w"> </span><span class="nx">EnvironmentPluginContainer</span><span class="o">&lt;</span><span class="nx">DevEnvironment</span><span class="o">&gt;</span><span class="w">  </span><span class="c1">// its own container</span>
+<span class="w">  </span><span class="nx">hot</span><span class="o">:</span><span class="w"> </span><span class="kt">NormalizedHotChannel</span><span class="w">                  </span><span class="c1">// its own HMR channel</span>
+<span class="w">  </span><span class="nx">_pendingRequests</span><span class="o">:</span><span class="w"> </span><span class="kt">Map</span><span class="o">&lt;</span><span class="err">…</span><span class="o">&gt;</span><span class="w">                    </span><span class="c1">// its own in-flight dedupe</span>
+<span class="p">}</span>
+</code></pre></div></figure>
+
+<p>Đó là lý do <code>transformRequest(environment, url)</code> của chương flagship nhận một <em>environment</em> làm tham số đầu
+tiên (§3.2): mọi mảnh máy móc dev đều theo-từng-environment. Dev server giữ một map chứa chúng
+(<code>server.environments</code>), khởi tạo sẵn với <code>client</code> và <code>ssr</code>, nhưng bạn có thể định nghĩa thêm trong
+<code>config.environments</code>. Mỗi cái là một dev-server-cho-một-target hoàn toàn độc lập: module graph riêng, deps
+pre-bundle riêng, plugin pipeline riêng (plugin opt in/out theo từng environment qua <code>applyToEnvironment</code> —
+nhớ lại <code>import-analysis</code> làm đúng điều này ở <code>importAnalysis.ts:260</code>).</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">text</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code>        ┌──────────────── ViteDevServer ────────────────┐
+        │  environments: {                                │
+        │    client: DevEnvironment ── moduleGraph        │
+        │              ├── pluginContainer (browser-aimed)│
+        │              ├── depsOptimizer                  │
+        │              └── hot (WebSocket → browser)      │
+        │    ssr:    DevEnvironment ── moduleGraph        │
+        │              ├── pluginContainer (server-aimed) │
+        │              ├── depsOptimizer                  │
+        │              └── hot (channel → module runner)  │
+        │    (edge? rsc? workerd? — add your own)         │
+        │  }                                              │
+        └─────────────────────────────────────────────────┘
+   transformRequest(env, url) runs against ONE of these. Same code, many worlds.
+</code></pre></div></figure>
+
+<p>Base dùng chung là <code>BaseEnvironment</code> (<code>packages/vite/src/node/baseEnvironment.ts:104</code>), giữ config và
+resolved plugin chung cho cả dev lẫn build — nên <em>build</em> (Ch 6) cũng environment-aware, và đó là lý do
+<code>vite build</code> có thể phát ra một client bundle và một SSR bundle từ một lệnh duy nhất.</p>
+<div class="callout note"><span class="ic">🧠</span>
+<p> <strong>Mental model:</strong> Environment API là "dev server, nhưng được tham số hoá theo runtime." Thế giới cũ có
+một client pipeline được ưu tiên và SSR gắn thêm ở bên hông. Thế giới mới nói mọi target chỉ là một
+<code>DevEnvironment</code> với graph và container riêng, và <code>transformRequest</code> là một hàm thuần của
+<code>(environment, url)</code>. Đây đúng là cái tổng quát hoá bạn đã làm khi đi web→native: thôi coi một host là mặc
+định còn phần
+còn lại là ngoại lệ; biến host thành một tham số.</p>
+</div>
+<hr />
+<h2 id="76-lab-7-thay-hai-environment">7.6 Lab 7 — thấy hai environment</h2>
+<p>Bạn có thể quan sát sự phân tách theo-từng-environment mà không cần viết một app SSR. Bật debug lên rồi nhìn
+optimizer và graph được duy trì riêng cho client và ssr. Với một ví dụ Vite SSR (hoặc <code>pnpm create vite</code> +
+một SSR template), hoặc bằng cách thêm <code>environments</code> vào <code>labs/vite-hello</code>:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">bash</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>labs/vite-hello
+<span class="nv">DEBUG</span><span class="o">=</span>vite:deps<span class="w"> </span>pnpm<span class="w"> </span>dev
+<span class="c1"># observe that the optimizer logs an environment name (client) for its work;</span>
+<span class="c1"># in an SSR setup you&#39;ll see a second environment (ssr) with its own deps dir:</span>
+ls<span class="w"> </span>node_modules/.vite<span class="w">          </span><span class="c1"># deps_&lt;environment&gt; directories appear per environment</span>
+</code></pre></div></figure>
+
+<div class="callout lab"><span class="ic">🧪</span>
+<p> <strong>Record in <code>labs/lab7-environments.md</code>:</strong> tên (các) environment trong output <code>vite:deps</code> và mọi
+directory theo-từng-environment dưới <code>node_modules/.vite/</code>. Expected: ít nhất một client environment với
+optimized-deps cache riêng; trong một project SSR, một ssr environment riêng biệt nằm cạnh nó — hai module
+graph, hai optimizer cache, một server. Đó là diagram của §7.5 hiện ra trên đĩa.</p>
+</div>
+<hr />
+<h2 id="77-checkpoint">7.7 Checkpoint</h2>
+<ol>
+<li>Trong một câu, SSR "cùng một dev pipeline" với đường browser như thế nào? Nó rẽ nhánh ở đâu?</li>
+<li>So sánh việc <code>import-analysis</code> và <code>ssrTransform</code> mỗi cái làm gì với một <code>import</code>. Vì sao đích khác nhau?</li>
+<li>Module runner sở hữu cái gì để nó hot-reload được server code mà không phải restart process?</li>
+<li>Kể tên bốn mảnh máy móc dev treo trên một <code>DevEnvironment</code> thay vì trên "server".</li>
+<li>Vì sao <code>transformRequest</code> của chương flagship nhận một <code>environment</code> làm tham số đầu tiên? Điều đó nói
+   lên gì về kiến trúc của Vite?</li>
+</ol>
+<div class="callout note">
+<p>Nếu câu #2 còn mờ, đọc lại §7.3 song song với §3.5 — hai phép viết lại là cùng một ý nhắm vào hai runtime.
+Nếu #4/#5 còn mờ, đọc lại §7.5; Environment API là lăng kính khiến toàn bộ máy móc của cuốn sách "hiển
+nhiên" là theo-từng-target khi nhìn lại.</p>
+</div>
+<hr />
+<h2 class="connect" id="connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</h2>
+<p>Environment API là tiếng vọng trực tiếp nhất cho chính công việc của bạn trong cả cuốn sách này. Khi đi từ
+Next.js sang Tauri trong <strong>temlet</strong>, bạn đã thôi coi "Node server" là runtime được ưu tiên và bắt đầu coi
+<em>host</em> — browser, webview, native shell — như một tham số. Đó chính xác là nước đi Vite đã làm: <code>client</code> và
+<code>ssr</code> không còn đặc biệt nữa, chúng là hai <code>DevEnvironment</code>, và bạn có thể thêm cái thứ ba cho một edge
+runtime hay một native bridge. Với <strong>mang</strong>, đây là kiến trúc bạn sẽ tìm đến nếu các micro-app có lúc cần
+chạy trong những context khác nhau — một main-thread environment, một worker environment, một
+server-rendered environment — mỗi cái với module graph và optimizer cache riêng, tất cả từ một dev server.
+Và module runner là bản tương đương phía server của app loader trong mang: một thứ nhận code đã transform,
+thực thi nó trong một scope được kiểm soát, cache instance, rồi swap nó khi có thay đổi. Bạn đã tự tay dựng
+pattern đó rồi; ở đây nó nằm sẵn trong source, đã được tổng quát hoá.</p>
+<p><strong>Next:</strong> <a href="08-capstone-plugin-and-staying-current.html">Chapter 8 — Capstone: Write a Plugin &amp; Stay Current →</a></p>
+    <nav class="pager"><a class="prev" href="06-production-build-rolldown.html"><span class="lbl">← Trước</span><span class="ttl">The Production Build (Rolldown)</span></a><a class="next" href="08-capstone-plugin-and-staying-current.html"><span class="lbl">Tiếp →</span><span class="ttl">Capstone: Write a Plugin &amp; Stay Current</span></a></nav>
+  </article></main>
+  <aside class="toc"><nav><h4>Trong trang này</h4>
+<a class="lvl-2" href="#71-vi-sao-quan-trong">7.1 Vì sao quan trọng</a>
+<a class="lvl-2" href="#72-bai-toan-code-chay-ma-khong-co-browser">7.2 Bài toán: code chạy mà không có browser</a>
+<a class="lvl-2" href="#73-ssrtransform-dang-chay-uoc">7.3 ssrTransform: dạng chạy được</a>
+<a class="lvl-2" href="#74-module-runner-thuc-thi-tren-server">7.4 Module runner: thực thi trên server</a>
+<a class="lvl-2" href="#75-environment-api-khong-co-client-chi-co-cac-environment">7.5 Environment API: không có &quot;client&quot;, chỉ có các environment</a>
+<a class="lvl-2" href="#76-lab-7-thay-hai-environment">7.6 Lab 7 — thấy hai environment</a>
+<a class="lvl-2" href="#77-checkpoint">7.7 Checkpoint</a>
+<a class="lvl-2" href="#connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</a>
+</nav></aside>
+</div>
+<footer class="site-foot">
+  <a class="foot-brand" href="https://rumitx.com" target="_blank" rel="noopener"><span class="foot-x">X</span> RumitX</a>
+  Vite Internals Handbook · neo vào <a href="https://github.com/vitejs/vite/tree/v8.0.16" target="_blank" rel="noopener">vitejs/vite</a>
+  @ <code>v8.0.16</code><br>
+  Một ấn phẩm của <a href="https://rumitx.com" target="_blank" rel="noopener">RumitX</a> · Edge AI, human-centric design
+</footer>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 2 — Config Resolution &amp; the Plugin Container · Vite Internals Handbook · RumitX</title>
+<meta name="description" content="Cuốn sách đọc thẳng từ source về internals của Vite — dev server native-ESM cùng transform pipeline theo yêu cầu, module graph, HMR, dependency pre-bundling bằng esbuild, production build bằng Rolldown, và Environment API.">
+<link rel="icon" type="image/svg+xml" href="../assets/brand/logo_x.svg">
+<meta name="author" content="RumitX">
+<meta name="theme-color" content="#0B1E2D">
+<link rel="alternate" hreflang="en" href="../02-config-and-the-plugin-container.html">
+<link rel="alternate" hreflang="vi" href="02-config-and-the-plugin-container.html">
+<link rel="alternate" hreflang="x-default" href="../02-config-and-the-plugin-container.html">
+<link rel="stylesheet" href="../assets/styles.css">
+<link rel="stylesheet" href="../assets/code.css">
+<style>
+.lang-switch{display:inline-flex;align-items:center;gap:.1rem;padding:.15rem;
+  border:1px solid var(--border);border-radius:999px;background:var(--surface);
+  font-family:var(--font-mono);font-size:.7rem;line-height:1;letter-spacing:.04em}
+.lang-switch span,.lang-switch a{padding:.3rem .5rem;border-radius:999px;text-decoration:none}
+.lang-switch span{background:var(--rx-navy,#0B1E2D);color:#fff;font-weight:700}
+.lang-switch a{color:var(--text-faint)}
+.lang-switch a:hover{color:var(--accent);text-decoration:none}
+@media print{.lang-switch{display:none}}
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<header class="header">
+  <button class="icon-btn" id="menu-btn" aria-label="Open navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+  <a class="brand" href="index.html"><span class="mark"><span>X</span></span> Vite Internals Handbook</a>
+  <span class="spacer"></span>
+  <span class="meta-pill">pinned&nbsp;v8.0.16</span>
+  <div class="lang-switch"><a href="../02-config-and-the-plugin-container.html" hreflang="en">EN</a><span aria-current="true">VI</span></div>
+  <button class="icon-btn" id="theme-btn" aria-label="Toggle theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+</header>
+<div class="backdrop"></div>
+<div class="shell">
+  <aside class="rail"><nav>
+<a class="brand-mini" href="index.html"><img src="../assets/brand/logo_x.svg" alt="" width="22" height="22"><span class="bm-name">RumitX</span><span class="bm-pub">Vite Internals Handbook</span></a>
+<h4>Chương</h4>
+<a class="" href="00-environment-and-esm-refresher.html"><span class="num">00</span><span>Environment &amp; TS / ESM / Native-Module Refresher</span></a>
+<a class="" href="01-mental-model-and-repo-map.html"><span class="num">01</span><span>Mental Model &amp; Repo Map</span></a>
+<a class="active" href="02-config-and-the-plugin-container.html"><span class="num">02</span><span>Config Resolution &amp; the Plugin Container</span></a>
+<a class="" href="03-the-dev-server-and-module-graph.html"><span class="num">03</span><span>The Dev Server, Module Graph &amp; Transform Pipeline</span><span class="flag">★</span></a>
+<a class="" href="04-hmr.html"><span class="num">04</span><span>HMR: Boundary Propagation &amp; import.meta.hot</span></a>
+<a class="" href="05-dependency-pre-bundling.html"><span class="num">05</span><span>Dependency Pre-Bundling (the Optimizer)</span></a>
+<a class="" href="06-production-build-rolldown.html"><span class="num">06</span><span>The Production Build (Rolldown)</span></a>
+<a class="" href="07-ssr-and-environments.html"><span class="num">07</span><span>SSR, the Module Runner &amp; the Environment API</span></a>
+<a class="" href="08-capstone-plugin-and-staying-current.html"><span class="num">08</span><span>Capstone: Write a Plugin &amp; Stay Current</span></a>
+<h4>Tham khảo</h4>
+<a class="" href="glossary.html"><span class="num">§</span><span>Glossary &amp; Index</span></a>
+<a href="https://github.com/rumitvn/vite-book" target="_blank" rel="noopener"><span class="num">↗</span><span>GitHub repo</span></a>
+</nav></aside>
+  <main class="content"><article class="article">
+    <div class="crumbs"><a href="index.html">Handbook</a> / Chương 02</div>
+    <h1 id="chapter-2-config-resolution-the-plugin-container">Chapter 2 — Config Resolution &amp; the Plugin Container</h1>
+<div class="callout goal">
+<p><strong>Goal:</strong> Nắm hai bộ máy mà mọi chương sau đều đứng lên trên: <code>resolveConfig</code> biến file <code>vite.config.ts</code>
+thưa thớt của bạn thành một <code>ResolvedConfig</code> dày đặc và dễ đoán ra sao; user plugin được tách thành
+<strong>pre / normal / post</strong> rồi đan vào danh sách built-in đã sắp thứ tự thế nào; và <strong>plugin container</strong> —
+tương thích Rollup, và ở v8 còn <em>environment-aware</em> — chạy <code>resolveId</code>, <code>load</code>, <code>transform</code> xuyên qua
+danh sách đó bằng cách nào. Grounded in <code>vitejs/vite</code> at <strong><code>v8.0.16</code></strong> (<code>f94df87</code>).</p>
+</div>
+<hr />
+<h2 id="21-vi-sao-quan-trong">2.1 Vì sao quan trọng</h2>
+<p>Dev server (Ch 3) chỉ là một lớp vỏ mỏng quanh hai câu hỏi: <em>danh sách plugin cuối cùng, đã sắp thứ tự, là
+gì?</em> và <em>làm sao chạy một hook xuyên qua tất cả chúng?</em> Trả lời đúng hai câu này thì <code>transformRequest</code> gần
+như hiển nhiên; trả lời sai thì chẳng gì resolve nổi. Chương này giải quyết cả hai. Đây là chương ít hào
+nhoáng nhất nhưng lại là chương làm cho chương flagship đọc được — bỏ qua nó thì Chương 3 sẽ giống phép màu
+thay vì cơ chế.</p>
+<hr />
+<h2 id="22-resolveconfig-vao-thi-thua-ra-thi-day">2.2 <code>resolveConfig</code>: vào thì thưa, ra thì dày</h2>
+<p><code>vite.config.ts</code> của bạn là một <code>InlineConfig</code> (hoặc <code>UserConfig</code>): phần lớn là optional, đầy những "string |
+function | undefined." Trước khi bất cứ thứ gì chạy, Vite normalize nó đúng một lần thành một <code>ResolvedConfig</code>
+— default đã điền, path đã tuyệt đối hoá, env đã load, plugin đã sắp thứ tự. Bộ normalize đó là <code>resolveConfig</code>
+(<code>packages/vite/src/node/config.ts:1379</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">resolveConfig</span><span class="p">(</span>
+<span class="w">  </span><span class="nx">inlineConfig</span><span class="o">:</span><span class="w"> </span><span class="kt">InlineConfig</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">command</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;build&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;serve&#39;</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">defaultMode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;development&#39;</span><span class="p">,</span>
+<span class="w">  </span><span class="c1">// …</span>
+<span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="nb">Promise</span><span class="o">&lt;</span><span class="nx">ResolvedConfig</span><span class="o">&gt;</span>
+</code></pre></div></figure>
+
+<p>Nó dài vì có một checklist dài: load file config từ disk, merge inline + file + config theo mode, chạy hook
+<code>config</code> và <code>configResolved</code> của từng plugin, resolve root và base path, dựng environments map, rồi cuối cùng
+freeze kết quả. Hai output quan trọng nhất về sau:</p>
+<ul>
+<li><strong><code>config.root</code>, <code>config.base</code>, <code>config.command</code></strong> — những sự thật tuyệt đối mà mọi plugin đều đọc.</li>
+<li><strong><code>config.plugins</code></strong> — mảng plugin <em>đã sắp thứ tự, đã resolve</em>. Cách nó được tạo ra là §2.3.</li>
+</ul>
+<div class="callout tip"><span class="ic">💡</span>
+<p> <strong>Tip:</strong> <code>resolveConfig</code> chạy <strong>một lần cho mỗi process</strong>, không phải mỗi request. Khi bạn thấy
+<code>config: ResolvedConfig</code> được luồn qua server và plugin, chính là object đã freeze này. Đó là lý do một
+thay đổi trong config buộc phải restart server toàn bộ — chẳng có cách nào re-resolve nó tại chỗ.</p>
+</div>
+<hr />
+<h2 id="23-sap-thu-tu-plugin-pre-normal-post-roi-toi-built-in">2.3 Sắp thứ tự plugin — pre / normal / post, rồi tới built-in</h2>
+<p>Vite cho tác giả plugin đúng một nút vặn để sắp thứ tự: <code>enforce: 'pre' | 'post'</code> (hoặc không có = "normal").
+<code>sortUserPlugins</code> (<code>config.ts:2220</code>) là toàn bộ phần cài đặt — và đáng đọc trọn vẹn vì nó nhỏ đến mức dễ chịu:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">sortUserPlugins</span><span class="p">(</span>
+<span class="w">  </span><span class="nx">plugins</span><span class="o">:</span><span class="w"> </span><span class="p">(</span><span class="nx">Plugin</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="nx">Plugin</span><span class="p">[])[]</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="kc">undefined</span><span class="p">,</span>
+<span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="nx">Plugin</span><span class="p">[],</span><span class="w"> </span><span class="nx">Plugin</span><span class="p">[],</span><span class="w"> </span><span class="nx">Plugin</span><span class="p">[]]</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">prePlugins</span><span class="o">:</span><span class="w"> </span><span class="kt">Plugin</span><span class="p">[]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[]</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">postPlugins</span><span class="o">:</span><span class="w"> </span><span class="kt">Plugin</span><span class="p">[]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[]</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">normalPlugins</span><span class="o">:</span><span class="w"> </span><span class="kt">Plugin</span><span class="p">[]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[]</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">plugins</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nx">plugins</span><span class="p">.</span><span class="nx">flat</span><span class="p">().</span><span class="nx">forEach</span><span class="p">((</span><span class="nx">p</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">p</span><span class="p">.</span><span class="nx">enforce</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s1">&#39;pre&#39;</span><span class="p">)</span><span class="w"> </span><span class="nx">prePlugins</span><span class="p">.</span><span class="nx">push</span><span class="p">(</span><span class="nx">p</span><span class="p">)</span>
+<span class="w">      </span><span class="k">else</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">p</span><span class="p">.</span><span class="nx">enforce</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s1">&#39;post&#39;</span><span class="p">)</span><span class="w"> </span><span class="nx">postPlugins</span><span class="p">.</span><span class="nx">push</span><span class="p">(</span><span class="nx">p</span><span class="p">)</span>
+<span class="w">      </span><span class="k">else</span><span class="w"> </span><span class="nx">normalPlugins</span><span class="p">.</span><span class="nx">push</span><span class="p">(</span><span class="nx">p</span><span class="p">)</span>
+<span class="w">    </span><span class="p">})</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="p">[</span><span class="nx">prePlugins</span><span class="p">,</span><span class="w"> </span><span class="nx">normalPlugins</span><span class="p">,</span><span class="w"> </span><span class="nx">postPlugins</span><span class="p">]</span>
+<span class="p">}</span>
+</code></pre></div></figure>
+
+<p>Ba cái bucket, giữ nguyên thứ tự đăng ký bên trong mỗi cái. Nhưng ba cái này không phải danh sách cuối cùng —
+chúng được <em>nhét vào</em> pipeline built-in bởi <code>resolvePlugins</code> (<code>plugins/index.ts:43</code>). Đọc hàm đó từ trên
+xuống dưới là cách tốt nhất để hiểu "cái gì chạy khi nào." Thứ tự, rút gọn từ mảng return thật:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">text</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code>  optimizedDepsPlugin, watchPackageData, preAlias, alias        (plugins/index.ts:62–88)
+  …prePlugins                                  ← your enforce:&#39;pre&#39;   (:90)
+  modulePreloadPolyfill, oxcResolvePlugin,     ← resolution           (:92–95)
+  css analysis, cssPlugin, oxcRuntimePlugin, oxcPlugin  ← TS/JSX transpile (:116–127)
+  …normalPlugins                               ← your normal plugins  (:136)
+  definePlugin, …buildPlugins.pre                                     (:139–144)
+  …postPlugins                                 ← your enforce:&#39;post&#39;  (:148)
+  …buildPlugins.post                                                  (:150)
+  importAnalysisPlugin(config)                 ← ALWAYS LAST          (:156)
+</code></pre></div></figure>
+
+<p>Hai sự thật cần mang theo:</p>
+<ol>
+<li><strong><code>import-analysis</code> chạy cuối cùng</strong> (<code>plugins/index.ts:156</code>). Nó là plugin của dev server, chuyên viết lại
+   các import (Ch 3), và cố ý chạy <em>sau</em> mọi transform khác để nó nhìn thấy JavaScript đã xử lý xong, đã
+   transpile hết. Nhớ điều này — đó là lý do §3 hoạt động.</li>
+<li><strong>TS/JSX transpile là <code>oxc</code>, không phải esbuild, ở v8</strong> (<code>oxcPlugin</code>, <code>plugins/index.ts:127</code>). Vite v8 đã
+   thay plugin esbuild transform bằng <strong>oxc</strong> (một toolchain Rust). esbuild vẫn xuất hiện — nhưng chỉ với vai
+   trò <em>scanner</em> dependency (Ch 5). Đây là cái bẫy "khoan, tôi tưởng Vite dùng esbuild?" hay gặp.</li>
+</ol>
+<div class="callout warn"><span class="ic">⚠️</span>
+<p> Thứ tự <em>không</em> phải là "user plugin trước, rồi tới của Vite." Plugin <code>pre</code> của bạn chạy trước resolution;
+plugin <code>normal</code> của bạn chạy sau transpile nhưng trước <code>define</code>; plugin <code>post</code> của bạn chạy gần cuối cùng,
+ngay trước <code>import-analysis</code>. Nếu <code>transform</code> của plugin cần thấy raw source, dùng <code>enforce: 'pre'</code>; nếu nó
+cần code cuối cùng, dùng <code>enforce: 'post'</code>.</p>
+</div>
+<hr />
+<h2 id="24-plugin-container-mot-hook-moi-plugin">2.4 Plugin container: một hook, mọi plugin</h2>
+<p>Bạn đã có danh sách plugin đã sắp thứ tự. Giờ bạn cần <em>chạy một hook xuyên qua nó</em> — gọi <code>resolveId</code> của mọi
+plugin cho tới khi có một cái trả về non-null, chain <code>transform</code> của mọi plugin, v.v. Đó là <strong>plugin
+container</strong>. Nó là bản mô phỏng của Vite cho plugin driver của Rollup, nên cùng một tập plugin chạy được ở cả
+dev (container này) lẫn build (driver riêng của Rolldown).</p>
+<p>Ở v8, container là <strong>per-environment</strong>. Factory là <code>createEnvironmentPluginContainer</code>
+(<code>packages/vite/src/node/server/pluginContainer.ts:150</code>), nó dựng một <code>EnvironmentPluginContainer</code>
+(<code>pluginContainer.ts:175</code>) gắn với một environment (client, ssr, hoặc một cái tự định nghĩa — Ch 7). Một
+façade <code>PluginContainer</code> để back-compat (<code>pluginContainer.ts:1182</code>) bọc quanh các container per-environment
+để code cũ viết <code>server.pluginContainer</code> vẫn chạy.</p>
+<p>Ba cái hook bạn sẽ gặp suốt:</p>
+<p><strong><code>resolveId</code> — cái non-null đầu tiên thắng</strong> (<code>pluginContainer.ts:352</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">async</span><span class="w"> </span><span class="nx">resolveId</span><span class="p">(</span><span class="nx">rawId</span><span class="p">,</span><span class="w"> </span><span class="nx">importer</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">…</span><span class="p">,</span><span class="w"> </span><span class="nx">options</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="c1">// …iterate plugins in order; the FIRST plugin whose resolveId</span>
+<span class="w">  </span><span class="c1">// returns non-null determines the resolved id, then stop.</span>
+<span class="p">}</span>
+</code></pre></div></figure>
+
+<p>Một specifier (<code>'vue'</code>, <code>'./App.vue'</code>, <code>/src/main.ts</code>) đi vào; một id tuyệt đối (hoặc virtual id, hoặc null)
+đi ra. Container duyệt plugin theo thứ tự và <strong>dừng ở lần trúng đầu tiên</strong> — nên thứ tự plugin chính là độ ưu
+tiên resolution. Plugin alias và oxc-resolve từ §2.3 làm phần lớn công việc thật ở đây.</p>
+<p><strong><code>load</code> — cái non-null đầu tiên thắng</strong> (<code>pluginContainer.ts:478</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">async</span><span class="w"> </span><span class="nx">load</span><span class="p">(</span><span class="nx">id</span><span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="nb">Promise</span><span class="o">&lt;</span><span class="nx">LoadResult</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="kc">null</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="c1">// …first plugin to return code (or {code, map}) wins; null = &quot;not me&quot;</span>
+<span class="p">}</span>
+</code></pre></div></figure>
+
+<p>Cho một id, tạo ra source text. Phần lớn id rơi xuyên qua <code>load</code> của mọi plugin rồi trả về <code>null</code> — nghĩa là
+"không plugin nào nhận cái này; đọc nó từ filesystem" (bạn đã thấy cái fallback đó trong <code>loadAndTransform</code>,
+Ch 3). Virtual module (Ch 8) chính là những plugin <em>có</em> nhận id trong <code>load</code>.</p>
+<p><strong><code>transform</code> — chained / reduce</strong> (<code>pluginContainer.ts:529</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">async</span><span class="w"> </span><span class="nx">transform</span><span class="p">(</span><span class="nx">code</span><span class="p">,</span><span class="w"> </span><span class="nx">id</span><span class="p">,</span><span class="w"> </span><span class="nx">options</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="c1">// …run EVERY plugin&#39;s transform in order; each receives the</span>
+<span class="w">  </span><span class="c1">// output of the previous one. Accumulate code + sourcemaps.</span>
+<span class="p">}</span>
+</code></pre></div></figure>
+
+<p>Khác với <code>resolveId</code>/<code>load</code>, <code>transform</code> không phải first-wins — nó là một <strong>pipeline</strong>. Mọi plugin đều được
+lượt của mình, mỗi cái thấy output của plugin trước, sourcemap được ghép dọc đường. Đây chính là lý do
+<code>import-analysis</code> chạy cuối (§2.3) lại quan trọng: nó transform cái <em>kết quả</em> của tất cả transform trước đó.</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">text</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code>   resolveId : specifier ─►[p1?]─►[p2?]─►[p3✓ id]      (FIRST hit wins, then stop)
+   load      : id        ─►[p1?]─►[p2✓ code]            (FIRST hit wins, then stop)
+   transform : code      ─►[p1]─►[p2]─►[p3]─► code&#39;     (ALL run, chained, reduce)
+                                              └─ import-analysis is the last p
+</code></pre></div></figure>
+
+<div class="callout note"><span class="ic">🧠</span>
+<p> <strong>Mental model:</strong> plugin container là một <strong>interpreter tí hon</strong> chạy trên danh sách plugin của bạn, với
+hai chiến lược đánh giá: <em>short-circuit</em> (resolveId, load — "ai nhận cái này?") và <em>fold</em> (transform —
+"ai cũng được viết lại nó"). Một khi bạn nhìn ra hai chiến lược đó, mọi hook trong Vite và Rollup đều đọc
+theo cùng một kiểu.</p>
+</div>
+<hr />
+<h2 id="25-lab-2-thay-thu-tu-thay-short-circuit">2.5 Lab 2 — thấy thứ tự, thấy short-circuit</h2>
+<p>Thả một logging plugin bé xíu vào <code>labs/vite-hello/vite.config.ts</code> để xem resolution và chain transform diễn
+ra theo thời gian thực:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">defineConfig</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s1">&#39;vite&#39;</span>
+
+<span class="kd">const</span><span class="w"> </span><span class="nx">spy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="nx">enforce</span><span class="o">?:</span><span class="w"> </span><span class="s1">&#39;pre&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;post&#39;</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">({</span>
+<span class="w">  </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="sb">`spy-</span><span class="si">${</span><span class="nx">enforce</span><span class="w"> </span><span class="o">??</span><span class="w"> </span><span class="s1">&#39;normal&#39;</span><span class="si">}</span><span class="sb">`</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">enforce</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">resolveId</span><span class="p">(</span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">id</span><span class="p">.</span><span class="nx">includes</span><span class="p">(</span><span class="s1">&#39;main&#39;</span><span class="p">))</span><span class="w"> </span><span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="sb">`[</span><span class="si">${</span><span class="nx">enforce</span><span class="w"> </span><span class="o">??</span><span class="w"> </span><span class="s1">&#39;normal&#39;</span><span class="si">}</span><span class="sb">] resolveId`</span><span class="p">,</span><span class="w"> </span><span class="nx">id</span><span class="p">);</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="kc">null</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="nx">transform</span><span class="p">(</span><span class="nx">code</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="p">,</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">id</span><span class="p">.</span><span class="nx">includes</span><span class="p">(</span><span class="s1">&#39;main.ts&#39;</span><span class="p">))</span><span class="w"> </span><span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="sb">`[</span><span class="si">${</span><span class="nx">enforce</span><span class="w"> </span><span class="o">??</span><span class="w"> </span><span class="s1">&#39;normal&#39;</span><span class="si">}</span><span class="sb">] transform`</span><span class="p">,</span><span class="w"> </span><span class="nx">id</span><span class="p">);</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="kc">null</span><span class="w"> </span><span class="p">},</span>
+<span class="p">})</span>
+
+<span class="k">export</span><span class="w"> </span><span class="k">default</span><span class="w"> </span><span class="nx">defineConfig</span><span class="p">({</span>
+<span class="w">  </span><span class="nx">plugins</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="nx">spy</span><span class="p">(</span><span class="s1">&#39;pre&#39;</span><span class="p">),</span><span class="w"> </span><span class="nx">spy</span><span class="p">(),</span><span class="w"> </span><span class="nx">spy</span><span class="p">(</span><span class="s1">&#39;post&#39;</span><span class="p">)],</span>
+<span class="p">})</span>
+</code></pre></div></figure>
+
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">bash</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>labs/vite-hello<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>pnpm<span class="w"> </span>dev
+<span class="c1"># then load the page in the browser and read the terminal</span>
+</code></pre></div></figure>
+
+<div class="callout lab"><span class="ic">🧪</span>
+<p> <strong>Record in <code>labs/lab2-plugins.md</code>:</strong> thứ tự ba dòng <code>transform</code> in ra cho <code>main.ts</code>. Kỳ vọng:
+<code>[pre]</code>, rồi <code>[normal]</code>, rồi <code>[post]</code> — và cả ba đều nổ (transform là một fold, §2.4), khác với <code>resolveId</code>
+nơi việc một plugin trả về id non-null sẽ chặn phần còn lại. Bạn vừa tận mắt thấy cách plugin sắp thứ tự và
+sự khác biệt short-circuit-vs-fold ngay từ source.</p>
+</div>
+<hr />
+<h2 id="26-checkpoint">2.6 Checkpoint</h2>
+<ol>
+<li><code>resolveConfig</code> tạo ra cái gì, chạy bao lâu một lần, và vì sao sửa config lại restart server?</li>
+<li>Ba cái plugin bucket mà <code>sortUserPlugins</code> trả về là gì, và chúng nhét vào chỗ nào trong pipeline built-in?</li>
+<li>Built-in plugin nào chạy <em>cuối cùng</em>, và vì sao điều đó là cố ý?</li>
+<li>Ở v8, cái gì transpile TS/JSX của bạn lúc dev — và esbuild còn được dùng cho việc gì?</li>
+<li>So sánh chiến lược đánh giá của <code>resolveId</code>/<code>load</code> với của <code>transform</code>. Vì sao khác nhau?</li>
+</ol>
+<div class="callout note">
+<p>Nếu #3 hoặc #5 còn lung lay, đọc lại §2.4 — sự phân biệt "short-circuit vs fold" là ý tưởng duy nhất từ
+chương này mà bạn buộc phải mang theo vào chương flagship. Nếu #4 làm bạn bất ngờ, đó chính là cú dịch chuyển
+kiến trúc của v8; ghi nhớ cho Chương 5 và 6.</p>
+</div>
+<hr />
+<h2 class="connect" id="connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</h2>
+<p>Trong <strong>mang</strong> bạn đã nếm cái đau của "transform nào chạy trước?" — khi CSS hay env injection của một micro-app
+rơi sai thứ tự mà bạn không rõ tại sao. Câu trả lời của Vite là nút <code>enforce</code> cộng với một thứ tự <em>đọc được</em>
+trong <code>plugins/index.ts:43</code>: bạn có thể chỉ thẳng vào dòng nơi plugin của mình chèn vào. Đó là siêu năng lực
+cho một shell chứa nhiều app viết độc lập — bạn kiểm soát thứ tự transform một cách tập trung. Với <strong>temlet</strong>,
+plugin container chính là abstraction giúp bạn thôi bận tâm code đang chạy dưới compiler của Next hay của Vite:
+một hook <code>transform</code> tương thích Rollup là một hợp đồng portable. Cái chi tiết ở v8 rằng oxc (Rust) giờ đảm
+nhận việc transpile chính là câu chuyện bạn từng sống qua với native bridge — hot path di cư sang một ngôn ngữ
+nhanh hơn trong khi <em>interface</em> vẫn nằm nguyên. Biết vậy, bạn có thể suy luận về hiệu năng build của mang mà
+không cần viết lại một plugin nào.</p>
+<p><strong>Next:</strong> <a href="03-the-dev-server-and-module-graph.html">Chapter 3 — The Dev Server, Module Graph &amp; Transform Pipeline ★ →</a></p>
+    <nav class="pager"><a class="prev" href="01-mental-model-and-repo-map.html"><span class="lbl">← Trước</span><span class="ttl">Mental Model &amp; Repo Map</span></a><a class="next" href="03-the-dev-server-and-module-graph.html"><span class="lbl">Tiếp →</span><span class="ttl">The Dev Server, Module Graph &amp; Transform Pipeline</span></a></nav>
+  </article></main>
+  <aside class="toc"><nav><h4>Trong trang này</h4>
+<a class="lvl-2" href="#21-vi-sao-quan-trong">2.1 Vì sao quan trọng</a>
+<a class="lvl-2" href="#22-resolveconfig-vao-thi-thua-ra-thi-day">2.2 resolveConfig: vào thì thưa, ra thì dày</a>
+<a class="lvl-2" href="#23-sap-thu-tu-plugin-pre-normal-post-roi-toi-built-in">2.3 Sắp thứ tự plugin — pre / normal / post, rồi tới built-in</a>
+<a class="lvl-2" href="#24-plugin-container-mot-hook-moi-plugin">2.4 Plugin container: một hook, mọi plugin</a>
+<a class="lvl-2" href="#25-lab-2-thay-thu-tu-thay-short-circuit">2.5 Lab 2 — thấy thứ tự, thấy short-circuit</a>
+<a class="lvl-2" href="#26-checkpoint">2.6 Checkpoint</a>
+<a class="lvl-2" href="#connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</a>
+</nav></aside>
+</div>
+<footer class="site-foot">
+  <a class="foot-brand" href="https://rumitx.com" target="_blank" rel="noopener"><span class="foot-x">X</span> RumitX</a>
+  Vite Internals Handbook · neo vào <a href="https://github.com/vitejs/vite/tree/v8.0.16" target="_blank" rel="noopener">vitejs/vite</a>
+  @ <code>v8.0.16</code><br>
+  Một ấn phẩm của <a href="https://rumitx.com" target="_blank" rel="noopener">RumitX</a> · Edge AI, human-centric design
+</footer>
+<script src="../assets/app.js"></script>
+</body>
+</html>

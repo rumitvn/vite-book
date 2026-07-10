@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 6 — The Production Build (Rolldown) · Vite Internals Handbook · RumitX</title>
+<meta name="description" content="Cuốn sách đọc thẳng từ source về internals của Vite — dev server native-ESM cùng transform pipeline theo yêu cầu, module graph, HMR, dependency pre-bundling bằng esbuild, production build bằng Rolldown, và Environment API.">
+<link rel="icon" type="image/svg+xml" href="../assets/brand/logo_x.svg">
+<meta name="author" content="RumitX">
+<meta name="theme-color" content="#0B1E2D">
+<link rel="alternate" hreflang="en" href="../06-production-build-rolldown.html">
+<link rel="alternate" hreflang="vi" href="06-production-build-rolldown.html">
+<link rel="alternate" hreflang="x-default" href="../06-production-build-rolldown.html">
+<link rel="stylesheet" href="../assets/styles.css">
+<link rel="stylesheet" href="../assets/code.css">
+<style>
+.lang-switch{display:inline-flex;align-items:center;gap:.1rem;padding:.15rem;
+  border:1px solid var(--border);border-radius:999px;background:var(--surface);
+  font-family:var(--font-mono);font-size:.7rem;line-height:1;letter-spacing:.04em}
+.lang-switch span,.lang-switch a{padding:.3rem .5rem;border-radius:999px;text-decoration:none}
+.lang-switch span{background:var(--rx-navy,#0B1E2D);color:#fff;font-weight:700}
+.lang-switch a{color:var(--text-faint)}
+.lang-switch a:hover{color:var(--accent);text-decoration:none}
+@media print{.lang-switch{display:none}}
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<header class="header">
+  <button class="icon-btn" id="menu-btn" aria-label="Open navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+  <a class="brand" href="index.html"><span class="mark"><span>X</span></span> Vite Internals Handbook</a>
+  <span class="spacer"></span>
+  <span class="meta-pill">pinned&nbsp;v8.0.16</span>
+  <div class="lang-switch"><a href="../06-production-build-rolldown.html" hreflang="en">EN</a><span aria-current="true">VI</span></div>
+  <button class="icon-btn" id="theme-btn" aria-label="Toggle theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+</header>
+<div class="backdrop"></div>
+<div class="shell">
+  <aside class="rail"><nav>
+<a class="brand-mini" href="index.html"><img src="../assets/brand/logo_x.svg" alt="" width="22" height="22"><span class="bm-name">RumitX</span><span class="bm-pub">Vite Internals Handbook</span></a>
+<h4>Chương</h4>
+<a class="" href="00-environment-and-esm-refresher.html"><span class="num">00</span><span>Environment &amp; TS / ESM / Native-Module Refresher</span></a>
+<a class="" href="01-mental-model-and-repo-map.html"><span class="num">01</span><span>Mental Model &amp; Repo Map</span></a>
+<a class="" href="02-config-and-the-plugin-container.html"><span class="num">02</span><span>Config Resolution &amp; the Plugin Container</span></a>
+<a class="" href="03-the-dev-server-and-module-graph.html"><span class="num">03</span><span>The Dev Server, Module Graph &amp; Transform Pipeline</span><span class="flag">★</span></a>
+<a class="" href="04-hmr.html"><span class="num">04</span><span>HMR: Boundary Propagation &amp; import.meta.hot</span></a>
+<a class="" href="05-dependency-pre-bundling.html"><span class="num">05</span><span>Dependency Pre-Bundling (the Optimizer)</span></a>
+<a class="active" href="06-production-build-rolldown.html"><span class="num">06</span><span>The Production Build (Rolldown)</span></a>
+<a class="" href="07-ssr-and-environments.html"><span class="num">07</span><span>SSR, the Module Runner &amp; the Environment API</span></a>
+<a class="" href="08-capstone-plugin-and-staying-current.html"><span class="num">08</span><span>Capstone: Write a Plugin &amp; Stay Current</span></a>
+<h4>Tham khảo</h4>
+<a class="" href="glossary.html"><span class="num">§</span><span>Glossary &amp; Index</span></a>
+<a href="https://github.com/rumitvn/vite-book" target="_blank" rel="noopener"><span class="num">↗</span><span>GitHub repo</span></a>
+</nav></aside>
+  <main class="content"><article class="article">
+    <div class="crumbs"><a href="index.html">Handbook</a> / Chương 06</div>
+    <h1 id="chapter-6-the-production-build-rolldown">Chapter 6 — The Production Build (Rolldown)</h1>
+<div class="callout goal">
+<p><strong>Goal:</strong> Bước qua đường nối tới "cỗ máy kia" từ Chương 1. Ta đọc <code>vite build</code>: nó re-resolve config
+cho production ra sao, dựng options cho <strong>Rolldown</strong> thế nào (với <code>index.html</code> là entry mặc định), làm
+sao <em>cùng bộ plugins</em> của Chương 2–3 lại lái một bundle eager thay vì một dev server lazy, và output —
+các hashed chunk, code-split asset, và cái <code>manifest.json</code> mà server của bạn đọc — được sinh ra bằng
+cách nào. Grounded trên <code>vitejs/vite</code> tại <strong><code>v8.0.16</code></strong> (<code>f94df87</code>).</p>
+</div>
+<hr />
+<h2 id="61-vi-sao-quan-trong">6.1 Vì sao quan trọng</h2>
+<p>Cái "không bundling" của dev server thì tuyệt cho vòng lặp phát triển nhưng lại sai cho production: ship
+hàng trăm request module chưa bundle tới người dùng thật qua network thật sẽ chậm, và bạn mất luôn
+tree-shaking, minification, cùng long-term caching. Nên <code>vite build</code> là một cỗ máy khác với chiến lược
+ngược hẳn — <strong>bundle mọi thứ, eager, một lần</strong>. Hiểu được nó là khép kín vòng lặp: bạn sẽ biết vì sao một
+plugin có thể pass ở dev mà fail ở build (khác scheduling, §1.2), và bạn đọc được cái output mà bản deploy
+của bạn thực sự phục vụ.</p>
+<p>Ở v8 bundler là <strong>Rolldown</strong> — một bản viết lại bằng Rust của model Rollup, API-compatible đủ để config của
+Vite vẫn gọi options là <code>rollupOptions</code>. Chương này là nơi cái "Rolldown" bạn nghe nhắc từ Chương 0 cuối
+cùng làm đúng việc của nó.</p>
+<hr />
+<h2 id="62-entry-point-build">6.2 Entry point: <code>build()</code></h2>
+<p><code>build</code> (<code>packages/vite/src/node/build.ts:551</code>) ngắn gọn, và hình dáng của nó đã kể trọn câu chuyện:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">build</span><span class="p">(</span>
+<span class="w">  </span><span class="nx">inlineConfig</span><span class="o">:</span><span class="w"> </span><span class="kt">InlineConfig</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{},</span>
+<span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="nb">Promise</span><span class="o">&lt;</span><span class="nx">RolldownOutput</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="nx">RolldownOutput</span><span class="p">[]</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="nx">RolldownWatcher</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">builder</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">createBuilder</span><span class="p">(</span><span class="nx">inlineConfig</span><span class="p">,</span><span class="w"> </span><span class="kc">true</span><span class="p">)</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">environment</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">Object</span><span class="p">.</span><span class="nx">values</span><span class="p">(</span><span class="nx">builder</span><span class="p">.</span><span class="nx">environments</span><span class="p">)[</span><span class="mf">0</span><span class="p">]</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="nx">environment</span><span class="p">)</span><span class="w"> </span><span class="k">throw</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="ne">Error</span><span class="p">(</span><span class="s1">&#39;No environment found&#39;</span><span class="p">)</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="nx">builder</span><span class="p">.</span><span class="nx">build</span><span class="p">(</span><span class="nx">environment</span><span class="p">)</span>
+<span class="p">}</span>
+</code></pre></div></figure>
+
+<p>Hai điểm cần để ý ngay:</p>
+<ul>
+<li>Return type là <code>RolldownOutput</code> — Rolldown nằm thẳng trong public signature, không giấu.</li>
+<li>Nó build <strong>theo từng environment</strong> (<code>builder.environments</code>). Mặc định chỉ có một (client), nhưng
+  Environment API (Ch 7) cho phép bạn build nhiều cái — client và SSR — từ một lệnh. Build cũng
+  environment-aware y như dev server.</li>
+</ul>
+<p>Config được re-resolve cho production bởi <code>resolveConfigToBuild</code> (<code>build.ts:560</code>), gọi đúng cái
+<code>resolveConfig</code> từ Chương 2 nhưng với <code>command: 'build'</code>, <code>mode: 'production'</code>. Một argument đó lật cả thế
+giới: <code>resolvePlugins</code> (§2.3) giờ gồm luôn các plugin build-only (<code>buildPlugins.pre</code>/<code>.post</code>), và
+<code>config.command === 'build'</code> gác hành vi ở khắp nơi.</p>
+<div class="callout note"><span class="ic">🧠</span>
+<p> <strong>Mental model:</strong> <code>vite</code> và <code>vite build</code> là <em>cùng một</em> <code>resolveConfig</code> được gọi với một argument khác,
+rồi trao cho hai driver khác nhau — middleware của dev server (Ch 3) hoặc Rolldown (ở đây). Nửa đầu dùng
+chung là lý do config và plugins của bạn "just work" ở cả hai; nửa sau khác nhau là lý do hành vi của
+chúng rẽ nhánh.</p>
+</div>
+<hr />
+<h2 id="63-rolldown-options-indexhtml-chinh-la-entry">6.3 Rolldown options: <code>index.html</code> chính là entry</h2>
+<p>Trước khi Rolldown chạy, Vite dựng options của nó bằng <code>resolveRolldownOptions</code>
+(<code>packages/vite/src/node/build.ts:576</code>). Chi tiết bất ngờ nhất là <strong>input</strong> mặc định
+(<code>build.ts:600</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="kd">const</span><span class="w"> </span><span class="nx">input</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">libOptions</span>
+<span class="w">  </span><span class="o">?</span><span class="w"> </span><span class="cm">/* library mode entry */</span>
+<span class="w">  </span><span class="o">:</span><span class="w"> </span><span class="ow">typeof</span><span class="w"> </span><span class="nx">options</span><span class="p">.</span><span class="nx">ssr</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s1">&#39;string&#39;</span>
+<span class="w">    </span><span class="o">?</span><span class="w"> </span><span class="nx">resolve</span><span class="p">(</span><span class="nx">options</span><span class="p">.</span><span class="nx">ssr</span><span class="p">)</span><span class="w">              </span><span class="c1">// SSR: a dedicated JS entry</span>
+<span class="w">    </span><span class="o">:</span><span class="w"> </span><span class="nx">options</span><span class="p">.</span><span class="nx">rollupOptions</span><span class="p">.</span><span class="nx">input</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="nx">resolve</span><span class="p">(</span><span class="s1">&#39;index.html&#39;</span><span class="p">)</span><span class="w">   </span><span class="c1">// ← default: the HTML file</span>
+</code></pre></div></figure>
+
+<p>Trong một app build thông thường, entry là <strong><code>index.html</code></strong> của bạn, không phải một file JS. HTML plugin của
+Vite đọc các thẻ <code>&lt;script type="module"&gt;</code> ra khỏi đó, coi chúng là entry JS thật, rồi rewrite lại HTML để
+trỏ tới các output chunk đã hash. Đây là lý do một app Vite "just builds" từ một file HTML — HTML <em>chính là</em>
+gốc của graph. (Library mode và SSR thì dùng entry JS, như các nhánh cho thấy.)</p>
+<p>Cũng để ý <code>options.rollupOptions</code> — field config vẫn giữ tên thời-Rollup vì tương thích dù Rolldown mới là
+thứ tiêu thụ nó. Khi bạn truyền <code>build.rollupOptions.output.manualChunks</code>, nó chảy thẳng vào Rolldown ngay
+tại đây.</p>
+<hr />
+<h2 id="64-chay-rolldown">6.4 Chạy Rolldown</h2>
+<p>Với options đã lắp xong, bundle chạy (<code>build.ts:874</code>):</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">TypeScript</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="kd">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">rolldown</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="k">import</span><span class="p">(</span><span class="s1">&#39;rolldown&#39;</span><span class="p">)</span>
+<span class="nx">bundle</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">rolldown</span><span class="p">(</span><span class="nx">rollupOptions</span><span class="p">)</span>
+<span class="c1">// …then bundle.write(outputOptions) per output</span>
+</code></pre></div></figure>
+
+<p><code>rolldown(options)</code> tạo bundle bằng cách <strong>eager crawl module graph</strong> từ entry: nó gọi
+<code>resolveId → load → transform</code> của plugin container cho mọi module reachable (đúng những hook từ §2.4 và
+§3.3, nhưng do crawler của Rolldown lái thay vì các fetch của trình duyệt), tree-shake các export không dùng,
+rồi <code>bundle.write()</code> phát ra output chunk và asset.</p>
+<p>Phía output làm phần việc chỉ-có-ở-production mà dev server không bao giờ đụng tới:</p>
+<ul>
+<li><strong>Code splitting</strong> — module dùng chung và các ranh giới <code>import()</code> động thành chunk riêng để trình duyệt
+  cache và load chúng độc lập. <code>manualChunks</code> (qua <code>rollupOptions.output</code>) cho bạn lái nó.</li>
+<li><strong>Content hashing</strong> — tên file của chunk và asset nhận một content hash (<code>app.4f3a1c.js</code>) để phục vụ
+  <code>immutable</code> mãi mãi và cache-bust chính xác khi có thay đổi — cùng triết lý hashing với dep optimizer
+  (§5.4), giờ áp lên chính code của bạn.</li>
+<li><strong>The manifest</strong> — khi bật <code>build.manifest</code>, Vite phát ra một <code>manifest.json</code> ánh xạ source file tới
+  output đã hash, để một backend (hay một lớp SSR) có thể inject đúng thẻ <code>&lt;script&gt;</code>/<code>&lt;link&gt;</code>. Đây là phiên
+  bản production của cái import-analysis rewrite ở dev: ở dev URL được rewrite live; ở build ánh xạ được ghi
+  vào một manifest.</li>
+</ul>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">text</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code>   index.html ──► Rolldown crawls from &lt;script&gt; entries
+        │            resolveId → load → transform   (same hooks, EAGER)
+        ▼
+   tree-shake ─► code-split ─► minify ─► content-hash
+        │
+        ▼
+   dist/
+   ├── index.html              (rewritten to hashed chunks)
+   ├── assets/app.4f3a1c.js    (immutable)
+   ├── assets/vendor.9b2e.js
+   └── .vite/manifest.json     (source → hashed output map)
+</code></pre></div></figure>
+
+<div class="callout tip"><span class="ic">💡</span>
+<p> <strong>Tip:</strong> cái gotcha dev-vs-build nằm ngay đây. Ở dev, module được transform tách biệt, từng cái một,
+theo yêu cầu; ở build, Rolldown thấy <em>cả graph cùng lúc</em> và có thể tree-shake, hoist, hay reorder theo
+những cách phơi ra một plugin bug vô hình ở dev. Khi "works in dev, breaks in build" xảy ra, nguyên nhân
+gần như luôn là một plugin có <code>transform</code> giả định sự cô lập từng-module. Đường nối từ §1.2 không phải
+chuyện học thuật — nó là nguồn số 1 của những cơn bối rối Vite thực thụ.</p>
+</div>
+<hr />
+<h2 id="65-lab-6-oc-chinh-output-build-cua-ban">6.5 Lab 6 — đọc chính output build của bạn</h2>
+<p>Build <code>labs/vite-hello</code> cho production rồi đọc cái ra:</p>
+<figure class="codeblock"><div class="cb-bar"><span class="dot"></span><span class="cb-lang">bash</span><button class="cb-copy" type="button">copy</button></div><div class="codehilite"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>labs/vite-hello
+pnpm<span class="w"> </span>build<span class="w">                         </span><span class="c1"># vite build → dist/</span>
+ls<span class="w"> </span>-R<span class="w"> </span>dist
+cat<span class="w"> </span>dist/index.html<span class="w">                </span><span class="c1"># note the hashed script/link URLs</span>
+<span class="c1"># enable the manifest and rebuild:</span>
+<span class="c1">#   build: { manifest: true }  in vite.config.ts</span>
+pnpm<span class="w"> </span>build<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>cat<span class="w"> </span>dist/.vite/manifest.json
+</code></pre></div></figure>
+
+<div class="callout lab"><span class="ic">🧪</span>
+<p> <strong>Record in <code>labs/lab6-build.md</code>:</strong> nội dung của <code>dist/</code>, các hashed filename trong <code>index.html</code>, và một
+đoạn của <code>manifest.json</code>. Expected: cái HTML bạn viết được rewrite để trỏ tới <code>assets/*.js</code>/<code>*.css</code> đã
+content-hash; <code>manifest.json</code> ánh xạ <code>index.html</code> và source entry của bạn tới những file đã hash đó. So một
+chunk với tab Network ở dev từ Chương 1 — cùng code đó, nhưng bundled và hashed thay vì served raw. Bạn đang
+nhìn output của <em>cỗ máy kia</em>.</p>
+</div>
+<hr />
+<h2 id="66-checkpoint">6.6 Checkpoint</h2>
+<ol>
+<li><code>build()</code> tái dùng <code>resolveConfig</code> của Chương 2 như thế nào, và argument duy nhất nào lật dev thành build?</li>
+<li>Đâu là <strong>input</strong> mặc định của Rolldown cho một app build, và vì sao build "từ một file HTML" lại hợp lý?</li>
+<li>Vì sao config của Vite vẫn gọi options là <code>rollupOptions</code> khi Rolldown mới là bundler?</li>
+<li>Kể ba việc <code>bundle.write()</code> làm mà dev server không bao giờ làm.</li>
+<li>Giải thích một bug "works in dev, breaks in build" theo đường nối §1.2. Giả định nào của plugin thường gây
+   ra nó?</li>
+</ol>
+<div class="callout note">
+<p>Nếu câu #2 còn mờ, đọc lại §6.3 — chi tiết HTML-as-entry giải thích toàn bộ luồng app-build. Nếu câu #5 còn
+mờ, đọc lại tip của §6.4 cùng với §1.2; khác biệt scheduling eager-vs-lazy là bài học mà chương này tồn tại
+để dạy.</p>
+</div>
+<hr />
+<h2 class="connect" id="connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</h2>
+<p>Đây là chương quan trọng nhất cho việc ship <strong>mang</strong> và <strong>temlet</strong> tới người dùng. Với mang, code splitting là
+cơ chế cho phép hàng chục micro-app chia sẻ một vendor chunk và lazy-load code riêng của chúng — cái
+command-K shell của bạn có thể ship một entry tí hon rồi kéo chunk của từng app vào lúc first launch, đúng cái
+bundle shape mà một nền tảng micro-app muốn, và giờ bạn lái được nó với <code>manualChunks</code>. Cái <code>manifest.json</code> là
+cầu nối của bạn tới bất kỳ backend nào cần inject đúng asset — đúng vai trò mà build manifest của Next từng
+đóng, nhưng là cái bạn đọc và suy luận được. Với <strong>temlet</strong> dưới Tauri, <code>vite build</code> sinh ra cái static <code>dist/</code>
+mà Tauri đóng gói vào native app — nên output này <em>chính là</em> thứ ship trong binary. Còn đường nối "works in
+dev, breaks in build" là cái bẫy bạn sẽ dính lúc migration: một plugin ngon lành dưới lazy transform của dev
+nhưng vỡ dưới eager crawl của Rolldown. Biết đường nối đó tồn tại, bạn debug nó trong vài phút thay vì vài ngày.</p>
+<p><strong>Next:</strong> <a href="07-ssr-and-environments.html">Chapter 7 — SSR, the Module Runner &amp; the Environment API →</a></p>
+    <nav class="pager"><a class="prev" href="05-dependency-pre-bundling.html"><span class="lbl">← Trước</span><span class="ttl">Dependency Pre-Bundling (the Optimizer)</span></a><a class="next" href="07-ssr-and-environments.html"><span class="lbl">Tiếp →</span><span class="ttl">SSR, the Module Runner &amp; the Environment API</span></a></nav>
+  </article></main>
+  <aside class="toc"><nav><h4>Trong trang này</h4>
+<a class="lvl-2" href="#61-vi-sao-quan-trong">6.1 Vì sao quan trọng</a>
+<a class="lvl-2" href="#62-entry-point-build">6.2 Entry point: build()</a>
+<a class="lvl-2" href="#63-rolldown-options-indexhtml-chinh-la-entry">6.3 Rolldown options: index.html chính là entry</a>
+<a class="lvl-2" href="#64-chay-rolldown">6.4 Chạy Rolldown</a>
+<a class="lvl-2" href="#65-lab-6-oc-chinh-output-build-cua-ban">6.5 Lab 6 — đọc chính output build của bạn</a>
+<a class="lvl-2" href="#66-checkpoint">6.6 Checkpoint</a>
+<a class="lvl-2" href="#connect-to-your-past-mang-temlet">🔌 Connect to your past (mang / temlet)</a>
+</nav></aside>
+</div>
+<footer class="site-foot">
+  <a class="foot-brand" href="https://rumitx.com" target="_blank" rel="noopener"><span class="foot-x">X</span> RumitX</a>
+  Vite Internals Handbook · neo vào <a href="https://github.com/vitejs/vite/tree/v8.0.16" target="_blank" rel="noopener">vitejs/vite</a>
+  @ <code>v8.0.16</code><br>
+  Một ấn phẩm của <a href="https://rumitx.com" target="_blank" rel="noopener">RumitX</a> · Edge AI, human-centric design
+</footer>
+<script src="../assets/app.js"></script>
+</body>
+</html>
